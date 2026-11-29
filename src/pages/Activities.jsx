@@ -1,247 +1,263 @@
-import { useState } from 'react';
-import { apiFetch, useApi } from '../api.js';
-import { Badge, Card, Empty, ErrorNote, Loading, StatCard } from '../components/ui.jsx';
-import { dayNameOf, formatDate, todayISO } from '../utils.js';
+import { useEffect, useState } from 'react';
+import { useApi } from '../api.js';
+import { useI18n } from '../i18n.js';
+import { useSession } from '../session.jsx';
+import {
+  Badge,
+  Card,
+  EmptyState,
+  ErrorBox,
+  Icon,
+  Input,
+  LinkButton,
+  Loading,
+  PageHeader,
+  Select,
+  StatusBadge,
+} from '../components/ui.jsx';
+import { cn } from '../utils.js';
 
-const CATEGORIES = ['نشاط', 'علمي', 'ثقافي', 'رياضي', 'اجتماعي', 'فني', 'تقني', 'مسابقة', 'رحلة'];
+export function ActivityRow({ activity }) {
+  const { t, localize, formatDate } = useI18n();
+  return (
+    <tr>
+      <td>
+        <a href={`#/activities/${activity.id}`} className="table-title">
+          {localize(activity.title)}
+        </a>
+        <div className="table-sub">{t(`cat.${activity.category}`)}</div>
+      </td>
+      <td>
+        <span className="club-chip">
+          <span className="club-dot" style={{ background: activity.clubColor }} />
+          {localize(activity.clubName) || '—'}
+        </span>
+      </td>
+      <td>
+        {formatDate(activity.date)}
+        <div className="table-sub">{activity.time}</div>
+      </td>
+      <td>{localize(activity.location) || '—'}</td>
+      <td>
+        <StatusBadge status={activity.status} />
+      </td>
+      <td>
+        {activity.reportId ? (
+          <a href={`#/reports/${activity.reportId}`}>{t('act.viewReport')}</a>
+        ) : activity.awaitingReport ? (
+          <a href={`#/reports/new/${activity.id}`} className="link-warn">
+            {t('act.createReport')}
+          </a>
+        ) : (
+          <span className="muted">—</span>
+        )}
+      </td>
+    </tr>
+  );
+}
 
-const EMPTY_FORM = {
-  title: '',
-  clubId: '',
-  category: 'نشاط',
-  date: todayISO(),
-  time: '09:00',
-  place: '',
-  audience: 'جميع الطلاب',
-  description: '',
-};
+export default function Activities() {
+  const { t, localize, formatDate } = useI18n();
+  const { meta } = useSession();
+  const [scope, setScope] = useState('all');
+  const [status, setStatus] = useState('');
+  const [clubId, setClubId] = useState('');
+  const [category, setCategory] = useState('');
+  const [year, setYear] = useState('');
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
 
-export default function Activities({ onChanged }) {
-  const activities = useApi('/activities');
-  const clubs = useApi('/clubs');
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState(null);
-  const [busyId, setBusyId] = useState(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
-  const items = activities.data?.items ?? [];
-  const summary = activities.data?.summary;
-  const today = todayISO();
-  const upcoming = items.filter((item) => item.date >= today);
-  const past = items.filter((item) => item.date < today);
+  const params = new URLSearchParams();
+  if (scope !== 'all') params.set('scope', scope);
+  if (status) params.set('status', status);
+  if (clubId) params.set('clubId', clubId);
+  if (category) params.set('category', category);
+  if (year) params.set('year', year);
+  if (query) params.set('search', query);
 
-  async function refresh() {
-    await activities.reload();
-    onChanged?.();
-  }
+  const { data, loading, error, reload } = useApi(`/api/activities?${params.toString()}`);
 
-  async function toggleRegister(activity) {
-    setBusyId(activity.id);
-    try {
-      await apiFetch(`/activities/${activity.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ registered: !activity.registered }),
-      });
-      await refresh();
-    } catch (err) {
-      setFormError(err.message);
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function remove(activity) {
-    setBusyId(activity.id);
-    try {
-      await apiFetch(`/activities/${activity.id}`, { method: 'DELETE' });
-      await refresh();
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleSubmit(event) {
-    event.preventDefault();
-    setSaving(true);
-    setFormError(null);
-    try {
-      await apiFetch('/activities', { method: 'POST', body: JSON.stringify(form) });
-      setForm({ ...EMPTY_FORM, date: todayISO() });
-      await refresh();
-    } catch (err) {
-      setFormError(err.message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function renderList(list, emptyText) {
-    if (list.length === 0) return <Empty icon="🎭" text={emptyText} />;
-    return (
-      <ul className="activity-list">
-        {list.map((activity) => {
-          const parts = formatDate(activity.date).split(' ');
-          return (
-            <li
-              key={activity.id}
-              className="activity-item"
-              style={{ borderInlineStartColor: activity.color }}
-            >
-              <div className="activity-date">
-                <span className="activity-day">{parts[0]}</span>
-                <span className="activity-month">{parts[1]}</span>
-              </div>
-              <div className="activity-body">
-                <div className="activity-head">
-                  <p className="activity-title">{activity.title}</p>
-                  <Badge tone="indigo">{activity.category}</Badge>
-                  {activity.registered && <Badge tone="excellent">مسجّل</Badge>}
-                </div>
-                {activity.description && <p className="club-desc">{activity.description}</p>}
-                <p className="activity-meta">
-                  <span>🎪 {activity.clubName}</span>
-                  <span>📅 {dayNameOf(activity.date)} · {activity.time}</span>
-                  <span>📍 {activity.place || 'المدرسة'}</span>
-                  <span>👥 {activity.audience}</span>
-                </p>
-              </div>
-              <div className="activity-actions">
-                <button
-                  type="button"
-                  className={`btn btn-sm ${activity.registered ? 'btn-ghost' : 'btn-primary'}`}
-                  onClick={() => toggleRegister(activity)}
-                  disabled={busyId === activity.id}
-                >
-                  {activity.registered ? 'إلغاء التسجيل' : 'تسجيل المشاركة'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  onClick={() => remove(activity)}
-                  disabled={busyId === activity.id}
-                >
-                  حذف
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    );
+  function reset() {
+    setScope('all');
+    setStatus('');
+    setClubId('');
+    setCategory('');
+    setYear('');
+    setSearch('');
   }
 
   return (
-    <div className="stack">
-      {summary && (
-        <div className="stats-grid">
-          <StatCard icon="🎭" label="أنشطة البرنامج" value={summary.total} hint="نشاطاً موازياً" tone="violet" />
-          <StatCard icon="✅" label="مشاركاتي" value={summary.registered} hint="أنشطة مسجّلة باسمك" tone="teal" />
-          <StatCard icon="📅" label="قادمة" value={summary.upcoming} hint="نشاطاً لم ينتهِ بعد" tone="amber" />
-          <StatCard icon="🤝" label="أندية مشاركة" value={summary.clubs} hint="نادٍ ينظّم الأنشطة" tone="indigo" />
-        </div>
-      )}
-
-      <Card title="إضافة نشاط موازٍ" subtitle="نشاط أو مسابقة أو رحلة ضمن البرنامج">
-        <form className="form-grid" onSubmit={handleSubmit}>
-          <label className="field field-wide">
-            <span>عنوان النشاط</span>
-            <input
-              type="text"
-              required
-              placeholder="مثال: مسابقة الإلقاء الشعري"
-              value={form.title}
-              onChange={(event) => setForm({ ...form, title: event.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span>النادي المنظّم</span>
-            <select value={form.clubId} onChange={(event) => setForm({ ...form, clubId: event.target.value })}>
-              <option value="">نشاط مدرسي عام</option>
-              {(clubs.data?.items ?? []).map((club) => (
-                <option key={club.id} value={club.id}>
-                  {club.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>النوع</span>
-            <select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
-              {CATEGORIES.map((category) => (
-                <option key={category} value={category}>
-                  {category}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>التاريخ</span>
-            <input
-              type="date"
-              required
-              value={form.date}
-              onChange={(event) => setForm({ ...form, date: event.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span>الوقت</span>
-            <input
-              type="time"
-              value={form.time}
-              onChange={(event) => setForm({ ...form, time: event.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span>المكان</span>
-            <input
-              type="text"
-              placeholder="قاعة الأنشطة"
-              value={form.place}
-              onChange={(event) => setForm({ ...form, place: event.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span>الفئة المستهدفة</span>
-            <input
-              type="text"
-              placeholder="جميع الطلاب"
-              value={form.audience}
-              onChange={(event) => setForm({ ...form, audience: event.target.value })}
-            />
-          </label>
-          <label className="field field-wide">
-            <span>وصف النشاط (اختياري)</span>
-            <textarea
-              rows={2}
-              placeholder="تفاصيل البرنامج والمشاركة"
-              value={form.description}
-              onChange={(event) => setForm({ ...form, description: event.target.value })}
-            />
-          </label>
-          <div className="form-actions">
-            <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? 'جارٍ الحفظ…' : 'إضافة النشاط'}
-            </button>
-            {formError && <span className="form-error">{formError}</span>}
+    <div className="page">
+      <PageHeader
+        title={t('act.title')}
+        subtitle={t('act.subtitle')}
+        actions={
+          <div className="page-actions">
+            <LinkButton href="#/activities/calendar" variant="ghost" icon="calendar">
+              {t('act.calendar')}
+            </LinkButton>
+            <LinkButton href="#/activities/program" variant="ghost" icon="program">
+              {t('act.program')}
+            </LinkButton>
+            <LinkButton href="#/activities/new" icon="plus">
+              {t('act.new')}
+            </LinkButton>
           </div>
-        </form>
+        }
+      />
+
+      <div className="chip-row">
+        <span className="chip">
+          {t('common.all')}: <strong>{data?.summary?.total ?? 0}</strong>
+        </span>
+        <span className="chip">
+          {t('status.planned')}: <strong>{data?.summary?.planned ?? 0}</strong>
+        </span>
+        <span className="chip">
+          {t('status.completed')}: <strong>{data?.summary?.completed ?? 0}</strong>
+        </span>
+        <span className="chip">
+          {t('dash.upcoming')}: <strong>{data?.summary?.upcoming ?? 0}</strong>
+        </span>
+        <span className="chip chip-warn">
+          {t('dash.awaitingReports')}: <strong>{data?.summary?.awaitingReports ?? 0}</strong>
+        </span>
+      </div>
+
+      <Card bodyClassName="toolbar-card">
+        <div className="toolbar">
+          <div className="segmented">
+            {[
+              ['all', 'act.scope.all'],
+              ['upcoming', 'act.scope.upcoming'],
+              ['past', 'act.scope.past'],
+              ['awaiting', 'act.scope.awaiting'],
+            ].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={cn(scope === value && 'active')}
+                onClick={() => setScope(value)}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </div>
+          <Select value={status} onChange={(event) => setStatus(event.target.value)} aria-label={t('common.status')}>
+            <option value="">{t('common.status')}: {t('common.all')}</option>
+            {(meta?.activityStatuses ?? []).map((value) => (
+              <option key={value} value={value}>
+                {t(`status.${value}`)}
+              </option>
+            ))}
+          </Select>
+          <Select value={clubId} onChange={(event) => setClubId(event.target.value)} aria-label={t('common.club')}>
+            <option value="">{t('common.club')}: {t('common.all')}</option>
+            {(meta?.clubs ?? []).map((club) => (
+              <option key={club.id} value={club.id}>
+                {localize(club.name)}
+              </option>
+            ))}
+          </Select>
+          <Select value={category} onChange={(event) => setCategory(event.target.value)} aria-label={t('common.category')}>
+            <option value="">{t('common.category')}: {t('common.all')}</option>
+            {(meta?.categories ?? []).map((value) => (
+              <option key={value} value={value}>
+                {t(`cat.${value}`)}
+              </option>
+            ))}
+          </Select>
+          <Select value={year} onChange={(event) => setYear(event.target.value)} aria-label={t('common.year')}>
+            <option value="">{t('common.year')}: {t('common.all')}</option>
+            {(data?.years ?? meta?.years ?? []).map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </Select>
+          <Input
+            type="search"
+            className="search-input"
+            placeholder={t('act.searchPlaceholder')}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          <button type="button" className="link-plain" onClick={reset}>
+            {t('common.reset')}
+          </button>
+        </div>
       </Card>
 
-      {activities.loading && !activities.data && <Loading />}
-      {activities.error && !activities.data && <ErrorNote message={activities.error} onRetry={activities.reload} />}
+      {loading && !data ? <Loading /> : null}
+      {error ? <ErrorBox error={error} onRetry={reload} /> : null}
 
-      {activities.data && (
-        <>
-          <Card title="الأنشطة القادمة" subtitle={`${upcoming.length} نشاطاً في البرنامج`}>
-            {renderList(upcoming, 'لا توجد أنشطة قادمة، أضف نشاطاً جديداً')}
+      {data ? (
+        data.items.length ? (
+          <Card bodyClassName="table-card">
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>{t('act.title')}</th>
+                    <th>{t('common.club')}</th>
+                    <th>{t('act.plannedDate')}</th>
+                    <th>{t('common.location')}</th>
+                    <th>{t('common.status')}</th>
+                    <th>{t('act.report')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.items.map((activity) => (
+                    <ActivityRow key={activity.id} activity={activity} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </Card>
-          {past.length > 0 && (
-            <Card title="أنشطة منتهية" subtitle={`${past.length} نشاطاً`}>
-              {renderList(past, 'لا توجد أنشطة منتهية')}
-            </Card>
-          )}
-        </>
-      )}
+        ) : (
+          <Card>
+            <EmptyState
+              icon="activities"
+              title={t('act.empty')}
+              hint={t('act.emptyHint')}
+              action={
+                <LinkButton href="#/activities/new" icon="plus" size="sm">
+                  {t('act.new')}
+                </LinkButton>
+              }
+            />
+          </Card>
+        )
+      ) : null}
+
+      {data?.summary?.awaitingReports ? (
+        <Card title={t('dash.awaitingList')} subtitle={t('rep.awaitingHint')}>
+          <ul className="list">
+            {data.items
+              .filter((activity) => activity.awaitingReport)
+              .map((activity) => (
+                <li key={activity.id} className="list-item">
+                  <div className="list-main">
+                    <a href={`#/activities/${activity.id}`} className="list-title">
+                      {localize(activity.title)}
+                    </a>
+                    <p className="list-meta">
+                      {formatDate(activity.date)} · {localize(activity.clubName)}
+                    </p>
+                  </div>
+                  <LinkButton href={`#/reports/new/${activity.id}`} size="sm" variant="ghost">
+                    {t('dash.writeReport')}
+                  </LinkButton>
+                </li>
+              ))}
+          </ul>
+        </Card>
+      ) : null}
     </div>
   );
 }
