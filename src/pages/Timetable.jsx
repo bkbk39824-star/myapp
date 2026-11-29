@@ -9,8 +9,6 @@ export default function Timetable() {
   if (!data) return null;
 
   const { days, periods, todayIndex } = data;
-  const lessonAt = (dayIndex, period) => day?.lessons.find((lesson) => lesson.period === period);
-  const day = null;
 
   return (
     <div className="stack">
