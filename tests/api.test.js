@@ -214,18 +214,27 @@ test('الأندية التربوية: القائمة والانضمام وال�
   assert.equal(list.body.summary.total, list.body.items.length);
   assert.ok(list.body.items.every((club) => club.dayName && typeof club.fillRate === 'number'));
 
-  const target = list.body.items.find((club) => !club.joined);
+  const target = list.body.items.find((club) => !club.joined && club.spotsLeft > 0);
+  assert.ok(target, 'يجب أن يوجد ناد متاح للانضمام');
   const before = target.members;
 
   const joined = await send('PATCH', `/api/clubs/${target.id}`, { joined: true });
   assert.equal(joined.status, 200);
   assert.equal(joined.body.joined, true);
   assert.equal(joined.body.members, before + 1);
+  assert.equal(joined.body.spotsLeft, target.spotsLeft - 1);
 
   const left = await send('PATCH', `/api/clubs/${target.id}`, { joined: false });
   assert.equal(left.status, 200);
   assert.equal(left.body.joined, false);
   assert.equal(left.body.members, before);
+
+  const full = list.body.items.find((club) => !club.joined && club.spotsLeft === 0);
+  if (full) {
+    const rejected = await send('PATCH', `/api/clubs/${full.id}`, { joined: true });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.body.error, 'اكتمل العدد المسموح في هذا النادي');
+  }
 
   const created = await send('POST', '/api/clubs', { name: 'نادي آلي', category: 'علمي', capacity: 12 });
   assert.equal(created.status, 201);
