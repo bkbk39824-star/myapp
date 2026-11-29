@@ -1,100 +1,86 @@
-import { useState } from 'react';
-import { useApi } from './api.js';
-import { formatDate, todayISO } from './utils.js';
+import { I18nProvider } from './i18n.js';
+import { SessionProvider, useSession } from './session.jsx';
+import { AppShell } from './components/Layout.jsx';
+import { Loading } from './components/ui.jsx';
+import { parsePath, useHashPath } from './router.js';
+import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
-import Timetable from './pages/Timetable.jsx';
-import Homework from './pages/Homework.jsx';
-import Grades from './pages/Grades.jsx';
-import Attendance from './pages/Attendance.jsx';
-import Announcements from './pages/Announcements.jsx';
-import Events from './pages/Events.jsx';
 import Clubs from './pages/Clubs.jsx';
+import ClubDetail from './pages/ClubDetail.jsx';
+import ClubForm from './pages/ClubForm.jsx';
 import Activities from './pages/Activities.jsx';
+import ActivityCalendar from './pages/ActivityCalendar.jsx';
+import ActivitiesProgram from './pages/ActivitiesProgram.jsx';
+import ActivityDetail from './pages/ActivityDetail.jsx';
+import ActivityForm from './pages/ActivityForm.jsx';
+import Reports from './pages/Reports.jsx';
+import ReportDetail from './pages/ReportDetail.jsx';
+import ReportForm from './pages/ReportForm.jsx';
 
-const TABS = [
-  { id: 'dashboard', label: 'لوحة التحكم', icon: '🏠', title: 'لوحة التحكم', subtitle: 'ملخص يومك الدراسي في نظرة واحدة' },
-  { id: 'timetable', label: 'الجدول الدراسي', icon: '🗓️', title: 'الجدول الدراسي', subtitle: 'حصصك الأسبوعية والقاعات وأسماء المعلمين' },
-  { id: 'homework', label: 'الواجبات', icon: '📚', title: 'الواجبات', subtitle: 'تابع واجباتك ومواعيد التسليم' },
-  { id: 'grades', label: 'الدرجات', icon: '📊', title: 'الدرجات', subtitle: 'نتائجك ومعدلك في كل مادة' },
-  { id: 'attendance', label: 'الحضور', icon: '✅', title: 'الحضور والغياب', subtitle: 'سجل حضورك اليومي ونسبتك' },
-  { id: 'announcements', label: 'الإعلانات', icon: '📣', title: 'إعلانات المدرسة', subtitle: 'أحدث التعميمات والأخبار المدرسية' },
-  { id: 'events', label: 'الأحداث', icon: '🎉', title: 'الأحداث والمناسبات', subtitle: 'الاختبارات والأنشطة القادمة' },
-  { id: 'clubs', label: 'الأندية التربوية', icon: '🤝', title: 'الأندية التربوية', subtitle: 'انضم إلى أندية المدرسة وتابع مشرفيها ومواعيد لقاءاتها' },
-  { id: 'activities', label: 'الأنشطة الموازية', icon: '🎭', title: 'برنامج الأنشطة الموازية', subtitle: 'الأنشطة والمسابقات والرحلات وسجّل مشاركتك' },
-];
+function Routes({ path }) {
+  const [first, second, third] = parsePath(path);
+  let element;
 
-export default function App() {
-  const [tab, setTab] = useState('dashboard');
-  const overview = useApi('/overview');
-  const student = overview.data?.student;
-  const active = TABS.find((entry) => entry.id === tab) ?? TABS[0];
+  switch (first) {
+    case undefined:
+    case 'dashboard':
+      element = <Dashboard />;
+      break;
+    case 'clubs':
+      if (!second) element = <Clubs />;
+      else if (second === 'new') element = <ClubForm />;
+      else if (third === 'edit') element = <ClubForm id={second} />;
+      else element = <ClubDetail id={second} />;
+      break;
+    case 'activities':
+      if (!second) element = <Activities />;
+      else if (second === 'calendar') element = <ActivityCalendar />;
+      else if (second === 'program') element = <ActivitiesProgram />;
+      else if (second === 'new') element = <ActivityForm />;
+      else if (third === 'edit') element = <ActivityForm id={second} />;
+      else element = <ActivityDetail id={second} />;
+      break;
+    case 'reports':
+      if (!second) element = <Reports />;
+      else if (second === 'new') element = <ReportForm activityId={third} />;
+      else if (third === 'edit') element = <ReportForm id={second} />;
+      else element = <ReportDetail id={second} />;
+      break;
+    default:
+      element = <Dashboard />;
+  }
+
+  return <div key={path}>{element}</div>;
+}
+
+function Gate() {
+  const path = useHashPath();
+  const { user, loading } = useSession();
+  const segments = parsePath(path);
+
+  if (loading) {
+    return (
+      <div className="boot">
+        <Loading />
+      </div>
+    );
+  }
+
+  if (!user) return <Login />;
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-icon" aria-hidden="true">🎓</span>
-          <div>
-            <p className="brand-title">الحياة المدرسية</p>
-            <p className="brand-sub">رفيقك طوال العام الدراسي</p>
-          </div>
-        </div>
+    <AppShell path={`/${segments.join('/')}`}>
+      <Routes path={path} />
+    </AppShell>
+  );
+}
 
-        <nav className="nav" aria-label="التنقل الرئيسي">
-          {TABS.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              className={`nav-item ${tab === entry.id ? 'is-active' : ''}`}
-              onClick={() => setTab(entry.id)}
-              aria-current={tab === entry.id ? 'page' : undefined}
-            >
-              <span className="nav-icon" aria-hidden="true">{entry.icon}</span>
-              <span>{entry.label}</span>
-            </button>
-          ))}
-        </nav>
-
-        <div className="sidebar-footer">
-          <div className="mini-student">
-            <span className="avatar" aria-hidden="true">{student?.name?.slice(0, 1) ?? 'ط'}</span>
-            <div>
-              <p className="mini-name">{student?.name ?? 'طالب'}</p>
-              <p className="mini-sub">{student?.grade ?? '—'} · {student?.section ?? ''}</p>
-            </div>
-          </div>
-          <p className="school-line">{student?.school ?? 'مدرستي'}</p>
-        </div>
-      </aside>
-
-      <div className="main">
-        <header className="topbar">
-          <div>
-            <h1>{active.title}</h1>
-            <p>{active.subtitle}</p>
-          </div>
-          <div className="topbar-date">
-            <span className="topbar-date-label">اليوم</span>
-            <span className="topbar-date-value">{formatDate(todayISO())}</span>
-          </div>
-        </header>
-
-        <main className="content">
-          {tab === 'dashboard' && <Dashboard overview={overview} />}
-          {tab === 'timetable' && <Timetable />}
-          {tab === 'homework' && <Homework onChanged={overview.reload} />}
-          {tab === 'grades' && <Grades onChanged={overview.reload} />}
-          {tab === 'attendance' && <Attendance onChanged={overview.reload} />}
-          {tab === 'announcements' && <Announcements onChanged={overview.reload} />}
-          {tab === 'events' && <Events onChanged={overview.reload} />}
-          {tab === 'clubs' && <Clubs onChanged={overview.reload} />}
-          {tab === 'activities' && <Activities onChanged={overview.reload} />}
-        </main>
-
-        <footer className="footer">
-          <p>الحياة المدرسية · بياناتك محفوظة داخل التطبيق ويمكنك تعديلها في أي وقت</p>
-        </footer>
-      </div>
-    </div>
+export default function App() {
+  return (
+    <I18nProvider>
+      <SessionProvider>
+        <Gate />
+      </SessionProvider>
+    </I18nProvider>
   );
 }
