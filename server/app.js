@@ -111,6 +111,10 @@ function buildOverview(db) {
       excused,
       attendanceTotal,
       eventsUpcoming: db.events.filter((event) => event.date >= todayISO()).length,
+      clubsTotal: db.clubs.length,
+      clubsJoined: db.clubs.filter((club) => club.joined).length,
+      activitiesUpcoming: db.activities.filter((activity) => activity.date >= todayISO()).length,
+      activitiesRegistered: db.activities.filter((activity) => activity.registered).length,
     },
     upcomingHomework: pendingHomework.slice(0, 4),
     upcomingEvents,
@@ -390,6 +394,159 @@ export function createApp() {
     const index = db.events.findIndex((entry) => entry.id === req.params.id);
     if (index === -1) return res.status(404).json({ error: 'الحدث غير موجود' });
     db.events.splice(index, 1);
+    saveDb();
+    res.json({ ok: true });
+  });
+
+  app.get('/api/clubs', (req, res) => {
+    const db = getDb();
+    const items = [...db.clubs]
+      .sort((a, b) => Number(Boolean(b.joined)) - Number(Boolean(a.joined)) || String(a.name).localeCompare(String(b.name), 'ar'))
+      .map((club) => ({
+        ...club,
+        spotsLeft: Math.max(0, num(club.capacity) - num(club.members)),
+        fillRate: num(club.capacity) ? Math.round((num(club.members) / num(club.capacity)) * 100) : 0,
+        dayName: DAY_NAMES[num(club.day)] ?? '',
+      }));
+    res.json({
+      items,
+      summary: {
+        total: db.clubs.length,
+        joined: db.clubs.filter((club) => club.joined).length,
+        members: db.clubs.reduce((sum, club) => sum + num(club.members), 0),
+        categories: [...new Set(db.clubs.map((club) => club.category))],
+      },
+    });
+  });
+
+  app.post('/api/clubs', (req, res) => {
+    const db = getDb();
+    const name = cleanText(req.body?.name, 120);
+    if (!name) return res.status(400).json({ error: 'اسم النادي مطلوب' });
+    const capacity = Math.round(num(req.body?.capacity, 30));
+    if (!Number.isFinite(capacity) || capacity <= 0) {
+      return res.status(400).json({ error: 'عدد المقاعد غير صحيح' });
+    }
+    const club = {
+      id: randomUUID(),
+      name,
+      category: cleanText(req.body?.category, 40) || 'عام',
+      supervisor: cleanText(req.body?.supervisor, 120) || db.student?.advisor || 'مشرف النادي',
+      description: cleanText(req.body?.description, 800),
+      day: Math.min(6, Math.max(0, Math.round(num(req.body?.day, 1)))),
+      time: cleanText(req.body?.time, 10) || '12:15',
+      room: cleanText(req.body?.room, 120),
+      members: 0,
+      capacity,
+      joined: Boolean(req.body?.joined),
+      color: cleanText(req.body?.color, 20) || '#4f6df5',
+    };
+    db.clubs.push(club);
+    saveDb();
+    res.status(201).json(club);
+  });
+
+  app.patch('/api/clubs/:id', (req, res) => {
+    const db = getDb();
+    const club = db.clubs.find((entry) => entry.id === req.params.id);
+    if (!club) return res.status(404).json({ error: 'النادي غير موجود' });
+    if (typeof req.body?.joined === 'boolean' && req.body.joined !== club.joined) {
+      if (req.body.joined && num(club.members) >= num(club.capacity)) {
+        return res.status(400).json({ error: 'اكتمل العدد المسموح في هذا النادي' });
+      }
+      club.joined = req.body.joined;
+      club.members = Math.max(0, num(club.members) + (club.joined ? 1 : -1));
+    }
+    saveDb();
+    res.json({
+      ...club,
+      spotsLeft: Math.max(0, num(club.capacity) - num(club.members)),
+      fillRate: num(club.capacity) ? Math.round((num(club.members) / num(club.capacity)) * 100) : 0,
+      dayName: DAY_NAMES[num(club.day)] ?? '',
+    });
+  });
+
+  app.delete('/api/clubs/:id', (req, res) => {
+    const db = getDb();
+    const index = db.clubs.findIndex((entry) => entry.id === req.params.id);
+    if (index === -1) return res.status(404).json({ error: 'النادي غير موجود' });
+    db.clubs.splice(index, 1);
+    db.activities.forEach((activity) => {
+      if (activity.clubId === req.params.id) activity.clubId = null;
+    });
+    saveDb();
+    res.json({ ok: true });
+  });
+
+  app.get('/api/activities', (req, res) => {
+    const db = getDb();
+    const clubs = new Map(db.clubs.map((club) => [club.id, club]));
+    const items = [...db.activities]
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+      .map((activity) => {
+        const club = clubs.get(activity.clubId);
+        return {
+          ...activity,
+          clubName: club?.name ?? 'نشاط مدرسي',
+          color: club?.color ?? '#4f6df5',
+          dayName: DAY_NAMES[new Date(`${activity.date}T12:00:00`).getDay()] ?? '',
+        };
+      });
+    const today = todayISO();
+    res.json({
+      items,
+      summary: {
+        total: items.length,
+        registered: items.filter((item) => item.registered).length,
+        upcoming: items.filter((item) => item.date >= today).length,
+        clubs: new Set(items.map((item) => item.clubId).filter(Boolean)).size,
+      },
+    });
+  });
+
+  app.post('/api/activities', (req, res) => {
+    const db = getDb();
+    const title = cleanText(req.body?.title, 200);
+    const date = cleanText(req.body?.date, 20);
+    if (!title) return res.status(400).json({ error: 'عنوان النشاط مطلوب' });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: 'تاريخ النشاط مطلوب بصيغة صحيحة' });
+    }
+    const clubId = cleanText(req.body?.clubId, 100);
+    if (clubId && !db.clubs.some((club) => club.id === clubId)) {
+      return res.status(400).json({ error: 'النادي غير موجود' });
+    }
+    const activity = {
+      id: randomUUID(),
+      title,
+      clubId: clubId || null,
+      category: cleanText(req.body?.category, 40) || 'نشاط',
+      description: cleanText(req.body?.description, 800),
+      date,
+      time: cleanText(req.body?.time, 10) || '08:00',
+      place: cleanText(req.body?.place, 120),
+      audience: cleanText(req.body?.audience, 120) || 'جميع الطلاب',
+      registered: Boolean(req.body?.registered),
+    };
+    db.activities.push(activity);
+    saveDb();
+    res.status(201).json(activity);
+  });
+
+  app.patch('/api/activities/:id', (req, res) => {
+    const db = getDb();
+    const activity = db.activities.find((entry) => entry.id === req.params.id);
+    if (!activity) return res.status(404).json({ error: 'النشاط غير موجود' });
+    if (typeof req.body?.registered === 'boolean') activity.registered = req.body.registered;
+    saveDb();
+    res.json(activity);
+  });
+
+  app.delete('/api/activities/:id', (req, res) => {
+    const db = getDb();
+    const index = db.activities.findIndex((entry) => entry.id === req.params.id);
+    if (index === -1) return res.status(404).json({ error: 'النشاط غير موجود' });
+    db.activities.splice(index, 1);
     saveDb();
     res.json({ ok: true });
   });
