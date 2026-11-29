@@ -23,6 +23,7 @@ const strings = {
   'nav.logout': { ar: 'تسجيل الخروج', fr: 'Déconnexion' },
   'nav.menu': { ar: 'القائمة', fr: 'Menu' },
   'nav.language': { ar: 'اللغة', fr: 'Langue' },
+  'nav.close': { ar: 'إغلاق', fr: 'Fermer' },
 
   'common.save': { ar: 'حفظ', fr: 'Enregistrer' },
   'common.saveDraft': { ar: 'حفظ كمسودة', fr: 'Enregistrer le brouillon' },
@@ -47,6 +48,16 @@ const strings = {
   'rep.pdf': { ar: 'تصدير PDF', fr: 'Exporter en PDF' },
   'rep.submit': { ar: 'تقديم التقرير', fr: 'Soumettre le rapport' },
   'rep.linkedActivity': { ar: 'النشاط المرتبط', fr: 'Activité liée' },
+  'rep.hint': {
+    ar: 'تقارير الأنشطة المنجزة: احفظ كمسودة ثم قدّم التقرير عند اكتماله.',
+    fr: 'Rapports des activités réalisées : enregistrez un brouillon puis soumettez le rapport finalisé.',
+  },
+  'rep.total': { ar: 'المجموع', fr: 'Total' },
+  'rep.emptyHint': {
+    ar: 'لا توجد تقارير مطابقة للتصفية الحالية.',
+    fr: 'Aucun rapport ne correspond au filtre actuel.',
+  },
+  'act.activityInfo': { ar: 'بطاقة النشاط', fr: 'Fiche de l’activité' },
   'rep.signCoordinator': { ar: 'توقيع المنسق', fr: 'Signature du coordinateur' },
   'rep.signDirector': { ar: 'توقيع مدير المؤسسة', fr: 'Signature du directeur' },
   'rep.field.objectives': { ar: 'الأهداف التربوية', fr: 'Objectifs pédagogiques' },
@@ -62,6 +73,9 @@ const strings = {
     ar: 'املأ بطاقة النادي باللغة العربية أو الفرنسية، ثم أكمل النسخة الثانية لاحقاً.',
     fr: 'Remplissez la fiche en arabe ou en français, puis complétez la seconde langue.'
   },
+  'clubs.name': { ar: 'اسم النادي', fr: 'Nom du club' },
+  'clubs.category': { ar: 'الفئة', fr: 'Catégorie' },
+  'clubs.coordinator': { ar: 'المنسق', fr: 'Coordinateur' },
   'common.add': { ar: 'إضافة', fr: 'Ajouter' },
   'common.remove': { ar: 'حذف', fr: 'Retirer' },
   'common.actions': { ar: 'إجراءات', fr: 'Actions' },
@@ -152,6 +166,19 @@ const strings = {
   'auth.featureClubs': { ar: 'تدبير الأندية وأعضائها', fr: 'Gestion des clubs et de leurs membres' },
   'auth.featureProgram': { ar: 'برمجة سنوية وتقويم للأنشطة', fr: 'Programmation annuelle et calendrier' },
   'auth.featureReports': { ar: 'تقارير مهنية قابلة للطباعة', fr: 'Rapports professionnels imprimables' },
+  'auth.featureDashboard': { ar: 'لوحة قيادة وإحصائيات فورية', fr: 'Tableau de bord et statistiques en temps réel' },
+  'auth.headline': { ar: 'منصة متكاملة لتدبير الحياة المدرسية', fr: 'Une plateforme complète pour la vie scolaire' },
+  'auth.lead': {
+    ar: 'من برمجة الأنشطة إلى إعداد تقاريرها، كل ما يحتاجه منسق النادي وإدارة المؤسسة في مكان واحد.',
+    fr: 'De la programmation des activités à la rédaction de leurs rapports, tout ce dont le coordinateur et la direction ont besoin au même endroit.',
+  },
+  'auth.asideFoot': {
+    ar: 'مصمَّمة للمؤسسات التعليمية المغربية — عربية وفرنسية.',
+    fr: 'Conçue pour les établissements scolaires marocains — arabe et français.',
+  },
+  'auth.submit': { ar: 'دخول', fr: 'Se connecter' },
+  'auth.signingIn': { ar: 'جارٍ الدخول…', fr: 'Connexion…' },
+  'auth.demoTitle': { ar: 'حسابات للتجربة', fr: 'Comptes de démonstration' },
 
   'dash.title': { ar: 'لوحة القيادة', fr: 'Tableau de bord' },
   'dash.subtitle': {
