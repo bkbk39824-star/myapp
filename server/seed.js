@@ -320,6 +320,22 @@ export function createSeed() {
     date: toISODate(shiftDate(item.daysFromNow)),
   }));
 
+  const clubs = CLUB_SEED.map((club) => ({ id: randomUUID(), ...club }));
+  const clubByName = new Map(clubs.map((club) => [club.name, club]));
+
+  const activities = ACTIVITY_SEED.map((item) => ({
+    id: randomUUID(),
+    clubId: clubByName.get(item.club)?.id ?? clubs[0].id,
+    title: item.title,
+    category: item.category,
+    description: item.description,
+    date: toISODate(shiftDate(item.daysFromNow)),
+    time: item.time,
+    place: item.place,
+    audience: item.audience,
+    registered: item.registered,
+  }));
+
   const grades = GRADE_SEED.map((item) => ({
     id: randomUUID(),
     subjectId: byName.get(item.subject)?.id ?? subjects[0].id,
@@ -368,6 +384,8 @@ export function createSeed() {
     events,
     grades,
     attendance,
+    clubs,
+    activities,
     meta: { createdAt: new Date().toISOString(), version: 1 },
   };
 }
