@@ -24,7 +24,21 @@ export default function ActivityCalendar() {
   if (clubId) params.set('clubId', clubId);
   const { data, loading, error, reload } = useApi(`/api/activities?${params.toString()}`);
 
-  const weeks = useMemo(() => monthDays(month), [month]);
+  const grid = useMemo(() => {
+    const { total, firstWeekday } = monthDays(month);
+    const cells = [];
+    for (let index = 0; index < firstWeekday; index += 1) cells.push({ key: `lead-${index}`, inMonth: false });
+    const today = new Date();
+    const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+      today.getDate(),
+    ).padStart(2, '0')}`;
+    for (let day = 1; day <= total; day += 1) {
+      const date = `${month}-${String(day).padStart(2, '0')}`;
+      cells.push({ key: date, date, day, inMonth: true, isToday: date === todayKey });
+    }
+    while (cells.length % 7 !== 0) cells.push({ key: `tail-${cells.length}`, inMonth: false });
+    return cells;
+  }, [month]);
   const byDay = useMemo(() => {
     const map = new Map();
     for (const activity of data?.items ?? []) {
@@ -104,14 +118,14 @@ export default function ActivityCalendar() {
           ))}
         </div>
         <div className="calendar-grid">
-          {weeks.map((cell) => (
+          {grid.map((cell) => (
             <div
-              key={cell.date}
+              key={cell.key}
               className={cn('calendar-cell', !cell.inMonth && 'is-outside', cell.isToday && 'is-today')}
             >
               <span className="calendar-day">{cell.day}</span>
               <div className="calendar-events">
-                {(byDay.get(cell.date) ?? []).map((activity) => (
+                {(cell.date ? byDay.get(cell.date) ?? [] : []).map((activity) => (
                   <a
                     key={activity.id}
                     href={`#/activities/${activity.id}`}
