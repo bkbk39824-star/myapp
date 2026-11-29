@@ -14,21 +14,22 @@ function persist() {
   fs.renameSync(tmp, DATA_FILE);
 }
 
+function isValid(parsed) {
+  return Boolean(
+    parsed &&
+      Array.isArray(parsed.users) &&
+      Array.isArray(parsed.clubs) &&
+      Array.isArray(parsed.activities) &&
+      Array.isArray(parsed.reports) &&
+      parsed.settings,
+  );
+}
+
 function load() {
   if (db) return db;
   try {
-    const raw = fs.readFileSync(DATA_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.subjects)) throw new Error('invalid data file');
-    // ترحيل الملفات المحفوظة قبل إضافة الأندية والأنشطة الموازية
-    if (!Array.isArray(parsed.clubs) || !Array.isArray(parsed.activities)) {
-      const seed = createSeed();
-      if (!Array.isArray(parsed.clubs)) parsed.clubs = seed.clubs;
-      if (!Array.isArray(parsed.activities)) parsed.activities = seed.activities;
-      db = parsed;
-      persist();
-      return db;
-    }
+    const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    if (!isValid(parsed)) throw new Error('invalid data file');
     db = parsed;
   } catch {
     db = createSeed();
@@ -54,4 +55,8 @@ export function resetDb() {
 
 export function dataFilePath() {
   return DATA_FILE;
+}
+
+export function uploadsDir() {
+  return process.env.UPLOAD_DIR || path.join(path.dirname(DATA_FILE), 'uploads');
 }

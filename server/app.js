@@ -3,16 +3,51 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { getDb, saveDb } from './store.js';
-import { DAY_NAMES, PERIODS, toISODate } from './seed.js';
+import { getDb, saveDb, uploadsDir } from './store.js';
+import { schoolYear } from './seed.js';
+import {
+  cookieHeader,
+  clearCookieHeader,
+  createSession,
+  destroySession,
+  publicUser,
+  readSessionToken,
+  sessionUser,
+  verifyPassword,
+} from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(__dirname, '..', 'dist');
 
-const ATTENDANCE_STATUSES = ['present', 'absent', 'late', 'excused'];
+const CATEGORIES = ['cultural', 'scientific', 'environment', 'artistic', 'sport', 'citizenship'];
+const ACTIVITY_STATUSES = ['planned', 'in_progress', 'completed', 'postponed', 'cancelled'];
+const CLUB_STATUSES = ['active', 'archived'];
+const LEVELS = ['1AC', '2AC', '3AC', 'TC', '1BAC', '2BAC'];
+const MEETING_DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+const REPORT_STATUSES = ['draft', 'submitted'];
+const ALLOWED_UPLOADS = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'application/pdf': 'pdf',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.ms-excel': 'xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.ms-powerpoint': 'ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  'text/plain': 'txt',
+};
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const FILE_PATTERN = /^[0-9a-f-]{36}\.(jpg|png|webp|gif|pdf|doc|docx|xls|xlsx|ppt|pptx|txt)$/;
 
 function todayISO() {
-  return toISODate(new Date());
+  return new Date().toISOString().slice(0, 10);
+}
+
+function cleanText(value, max = 2000) {
+  return String(value ?? '').trim().slice(0, max);
 }
 
 function num(value, fallback = 0) {
@@ -20,539 +55,894 @@ function num(value, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function cleanText(value, max = 500) {
-  return String(value ?? '').trim().slice(0, max);
+function isDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(value ?? ''));
 }
 
-function subjectMap(db) {
-  return new Map(db.subjects.map((subject) => [subject.id, subject]));
+function isTime(value) {
+  return /^\d{2}:\d{2}$/.test(String(value ?? ''));
 }
 
-function withSubject(item, subjects) {
-  const subject = subjects.get(item.subjectId);
+/** نص قد يكون ثنائي اللغة {ar, fr} أو نصاً عادياً */
+function localized(value, max = 2000) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return { ar: cleanText(value.ar, max), fr: cleanText(value.fr, max) };
+  }
+  return cleanText(value, max);
+}
+
+function localizedList(value, maxItems = 10, max = 400) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => localized(entry, max))
+    .filter((entry) => (typeof entry === 'string' ? entry.length > 0 : entry.ar.length > 0 || entry.fr.length > 0))
+    .slice(0, maxItems);
+}
+
+function hasText(value) {
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (value && typeof value === 'object') return Boolean(cleanText(value.ar) || cleanText(value.fr));
+  return false;
+}
+
+function textLength(value) {
+  if (typeof value === 'string') return value.trim().length;
+  if (value && typeof value === 'object') return Math.max(cleanText(value.ar).length, cleanText(value.fr).length);
+  return 0;
+}
+
+function fail(res, status, code, message) {
+  return res.status(status).json({ error: message, code });
+}
+
+function findClub(db, id) {
+  return db.clubs.find((club) => club.id === id) ?? null;
+}
+
+function canManageClub(user, club) {
+  if (!user || !club) return false;
+  if (user.role === 'admin') return true;
+  return Boolean(club.coordinatorId) && club.coordinatorId === user.id;
+}
+
+function canManageActivity(user, activity, db) {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const club = findClub(db, activity?.clubId);
+  return canManageClub(user, club);
+}
+
+function reportForActivity(db, activityId) {
+  return db.reports.find((report) => report.activityId === activityId) ?? null;
+}
+
+function clubSummary(db, club) {
+  const activities = db.activities.filter((activity) => activity.clubId === club.id);
+  const activityIds = new Set(activities.map((activity) => activity.id));
+  const reports = db.reports.filter((report) => activityIds.has(report.activityId));
+  const today = todayISO();
+  const upcoming = activities
+    .filter((activity) => activity.date >= today && ['planned', 'in_progress', 'postponed'].includes(activity.status))
+    .sort((a, b) => a.date.localeCompare(b.date));
   return {
-    ...item,
-    subjectName: subject?.name ?? 'مادة غير معروفة',
-    teacher: subject?.teacher ?? '',
-    color: subject?.color ?? '#64748b',
-    room: subject?.room ?? '',
+    ...club,
+    memberCount: club.members?.length ?? 0,
+    activityCount: activities.length,
+    completedCount: activities.filter((activity) => activity.status === 'completed').length,
+    reportCount: reports.filter((report) => report.status === 'submitted').length,
+    nextActivity: upcoming[0] ?? null,
   };
 }
 
-function homeworkWithSubject(db, item) {
-  return withSubject(item, subjectMap(db));
+function enrichActivity(db, activity) {
+  const club = findClub(db, activity.clubId);
+  const report = reportForActivity(db, activity.id);
+  return {
+    ...activity,
+    clubName: club?.name ?? null,
+    clubColor: club?.color ?? '#2f6df0',
+    clubEmoji: club?.emoji ?? '',
+    reportId: report?.id ?? null,
+    reportStatus: report?.status ?? null,
+    awaitingReport: activity.status === 'completed' && report?.status !== 'submitted',
+  };
 }
 
-function gradePercent(score, max) {
-  if (!max) return 0;
-  return Math.round((score / max) * 1000) / 10;
+function enrichReport(db, report) {
+  const activity = db.activities.find((entry) => entry.id === report.activityId) ?? null;
+  const club = activity ? findClub(db, activity.clubId) : null;
+  return {
+    ...report,
+    activityTitle: activity?.title ?? null,
+    activityDate: activity?.date ?? report.date,
+    activityStatus: activity?.status ?? null,
+    clubName: club?.name ?? null,
+    clubColor: club?.color ?? '#2f6df0',
+  };
 }
 
-function buildOverview(db) {
-  const subjects = subjectMap(db);
-  const today = new Date();
-  const dayIndex = today.getDay();
-  const todayLessons = db.schedule
-    .filter((lesson) => lesson.day === dayIndex)
-    .sort((a, b) => a.period - b.period)
-    .map((lesson) => ({
-      ...lesson,
-      ...withSubject(lesson, subjects),
-      start: PERIODS.find((p) => p.period === lesson.period)?.start ?? '',
-      end: PERIODS.find((p) => p.period === lesson.period)?.end ?? '',
-    }));
+function schoolYearMonths(year) {
+  const startYear = Number(String(year).split('/')[0]);
+  const months = [];
+  for (let index = 0; index < 12; index += 1) {
+    const month = ((8 + index) % 12) + 1;
+    const calendarYear = index < 4 ? startYear : startYear + 1;
+    months.push(`${calendarYear}-${String(month).padStart(2, '0')}`);
+  }
+  return months;
+}
 
-  const totalScore = db.grades.reduce((sum, grade) => sum + num(grade.score), 0);
-  const totalMax = db.grades.reduce((sum, grade) => sum + num(grade.max), 0);
-  const average = totalMax ? Math.round((totalScore / totalMax) * 1000) / 10 : 0;
-
-  const attendanceTotal = db.attendance.length;
-  const present = db.attendance.filter((a) => a.status === 'present').length;
-  const late = db.attendance.filter((a) => a.status === 'late').length;
-  const absent = db.attendance.filter((a) => a.status === 'absent').length;
-  const excused = db.attendance.filter((a) => a.status === 'excused').length;
-  const attendanceRate = attendanceTotal
-    ? Math.round(((present + late) / attendanceTotal) * 1000) / 10
-    : 0;
-
-  const pendingHomework = db.homework
-    .filter((item) => !item.done)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-    .map((item) => homeworkWithSubject(db, item));
-
-  const upcomingEvents = db.events
-    .filter((event) => event.date >= todayISO())
+function buildDashboard(db, year) {
+  const today = todayISO();
+  const months = schoolYearMonths(year);
+  const activeClubs = db.clubs.filter((club) => club.status === 'active');
+  const activities = db.activities;
+  const completed = activities.filter((activity) => activity.status === 'completed');
+  const awaiting = completed
+    .filter((activity) => reportForActivity(db, activity.id)?.status !== 'submitted')
+    .map((activity) => enrichActivity(db, activity))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const upcoming = activities
+    .filter((activity) => activity.date >= today && ['planned', 'in_progress', 'postponed'].includes(activity.status))
     .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(0, 4);
+    .map((activity) => enrichActivity(db, activity));
+  const submitted = db.reports.filter((report) => report.status === 'submitted');
 
-  const announcements = [...db.announcements]
-    .sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return String(b.createdAt).localeCompare(String(a.createdAt));
+  const monthly = months.map((key) => {
+    const inMonth = activities.filter((activity) => String(activity.date).startsWith(key));
+    return {
+      month: key,
+      total: inMonth.length,
+      completed: inMonth.filter((activity) => activity.status === 'completed').length,
+      planned: inMonth.filter((activity) => activity.status === 'planned').length,
+    };
+  });
+
+  const statusBreakdown = ACTIVITY_STATUSES.map((status) => ({
+    status,
+    count: activities.filter((activity) => activity.status === status).length,
+  }));
+
+  const categoryBreakdown = CATEGORIES.map((category) => ({
+    category,
+    count: activities.filter((activity) => activity.category === category).length,
+  })).filter((entry) => entry.count > 0);
+
+  const clubStats = db.clubs
+    .map((club) => {
+      const clubActivities = activities.filter((activity) => activity.clubId === club.id);
+      const clubReports = submitted.filter((report) =>
+        clubActivities.some((activity) => activity.id === report.activityId),
+      );
+      return {
+        id: club.id,
+        name: club.name,
+        color: club.color,
+        emoji: club.emoji,
+        status: club.status,
+        activities: clubActivities.length,
+        completed: clubActivities.filter((activity) => activity.status === 'completed').length,
+        members: club.members?.length ?? 0,
+        reports: clubReports.length,
+      };
     })
-    .slice(0, 3);
+    .sort((a, b) => b.activities - a.activities);
+
+  const recentReports = [...db.reports]
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+    .slice(0, 5)
+    .map((report) => enrichReport(db, report));
 
   return {
-    student: db.student,
-    today: {
-      date: todayISO(),
-      dayName: DAY_NAMES[dayIndex] ?? '',
-      lessons: todayLessons,
-    },
+    year,
+    today,
+    settings: db.settings,
     stats: {
-      subjects: db.subjects.length,
-      homeworkPending: db.homework.filter((item) => !item.done).length,
-      homeworkDone: db.homework.filter((item) => item.done).length,
-      average,
-      attendanceRate,
-      present,
-      late,
-      absent,
-      excused,
-      attendanceTotal,
-      eventsUpcoming: db.events.filter((event) => event.date >= todayISO()).length,
-      clubsTotal: db.clubs.length,
-      clubsJoined: db.clubs.filter((club) => club.joined).length,
-      activitiesUpcoming: db.activities.filter((activity) => activity.date >= todayISO()).length,
-      activitiesRegistered: db.activities.filter((activity) => activity.registered).length,
+      activeClubs: activeClubs.length,
+      archivedClubs: db.clubs.length - activeClubs.length,
+      totalClubs: db.clubs.length,
+      members: db.clubs.reduce((sum, club) => sum + (club.members?.length ?? 0), 0),
+      totalActivities: activities.length,
+      planned: activities.filter((activity) => activity.status === 'planned').length,
+      inProgress: activities.filter((activity) => activity.status === 'in_progress').length,
+      completed: completed.length,
+      postponed: activities.filter((activity) => activity.status === 'postponed').length,
+      cancelled: activities.filter((activity) => activity.status === 'cancelled').length,
+      upcoming: upcoming.length,
+      awaitingReports: awaiting.length,
+      reportsSubmitted: submitted.length,
+      reportsDraft: db.reports.filter((report) => report.status === 'draft').length,
+      participants: submitted.reduce((sum, report) => sum + num(report.participants), 0),
+      reportRate: completed.length ? Math.round((submitted.length / completed.length) * 100) : 0,
     },
-    upcomingHomework: pendingHomework.slice(0, 4),
-    upcomingEvents,
-    announcements,
+    monthly,
+    statusBreakdown,
+    categoryBreakdown,
+    clubStats,
+    recentReports,
+    awaiting,
+    upcoming: upcoming.slice(0, 6),
   };
+}
+
+function decodeUpload(body) {
+  const mime = cleanText(body?.mime, 120).toLowerCase();
+  const extension = ALLOWED_UPLOADS[mime];
+  if (!extension) return { error: 'unsupported_type' };
+  let raw = cleanText(body?.data, 40 * 1024 * 1024);
+  const commaIndex = raw.indexOf('base64,');
+  if (commaIndex !== -1) raw = raw.slice(commaIndex + 7);
+  if (!raw) return { error: 'empty_file' };
+  let buffer;
+  try {
+    buffer = Buffer.from(raw, 'base64');
+  } catch {
+    return { error: 'invalid_base64' };
+  }
+  if (!buffer.length) return { error: 'empty_file' };
+  if (buffer.length > MAX_UPLOAD_BYTES) return { error: 'file_too_large' };
+  return { buffer, extension, mime };
+}
+
+const loginAttempts = new Map();
+
+function tooManyAttempts(key) {
+  const entry = loginAttempts.get(key);
+  if (!entry) return false;
+  if (entry.resetAt < Date.now()) {
+    loginAttempts.delete(key);
+    return false;
+  }
+  return entry.count >= 10;
+}
+
+function registerFailure(key) {
+  const entry = loginAttempts.get(key);
+  if (!entry || entry.resetAt < Date.now()) {
+    loginAttempts.set(key, { count: 1, resetAt: Date.now() + 10 * 60 * 1000 });
+    return;
+  }
+  entry.count += 1;
 }
 
 export function createApp() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '16mb' }));
+
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) {
+      const origin = req.headers.origin;
+      if (origin) {
+        try {
+          if (new URL(origin).host !== req.headers.host) {
+            return fail(res, 403, 'forbidden', 'Origin not allowed');
+          }
+        } catch {
+          return fail(res, 403, 'forbidden', 'Origin not allowed');
+        }
+      }
+    }
+    next();
+  });
+
+  app.use((req, res, next) => {
+    const db = getDb();
+    req.user = sessionUser(req, db.users);
+    req.db = db;
+    next();
+  });
+
+  const requireAuth = (req, res, next) => {
+    if (!req.user) return fail(res, 401, 'auth_required', 'Authentication required');
+    next();
+  };
 
   app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok', app: 'الحياة المدرسية', time: new Date().toISOString() });
+    res.json({ status: 'ok', app: 'EduClubs', time: new Date().toISOString() });
   });
 
-  app.get('/api/overview', (req, res) => {
-    res.json(buildOverview(getDb()));
-  });
-
-  app.get('/api/subjects', (req, res) => {
-    res.json(getDb().subjects);
-  });
-
-  app.get('/api/schedule', (req, res) => {
-    const db = getDb();
-    const subjects = subjectMap(db);
-    const days = [0, 1, 2, 3, 4].map((index) => ({
-      index,
-      name: DAY_NAMES[index],
-      lessons: db.schedule
-        .filter((lesson) => lesson.day === index)
-        .sort((a, b) => a.period - b.period)
-        .map((lesson) => ({ ...lesson, ...withSubject(lesson, subjects) })),
-    }));
-    res.json({ periods: PERIODS, days, todayIndex: new Date().getDay() });
-  });
-
-  app.get('/api/homework', (req, res) => {
-    const db = getDb();
-    const items = [...db.homework]
-      .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-      .map((item) => homeworkWithSubject(db, item));
-    res.json(items);
-  });
-
-  app.post('/api/homework', (req, res) => {
-    const db = getDb();
-    const title = cleanText(req.body?.title, 200);
-    const subjectId = cleanText(req.body?.subjectId, 100);
-    const dueDate = cleanText(req.body?.dueDate, 20);
-    if (!title) return res.status(400).json({ error: 'عنوان الواجب مطلوب' });
-    if (!db.subjects.some((subject) => subject.id === subjectId)) {
-      return res.status(400).json({ error: 'المادة الدراسية غير صحيحة' });
+  app.post('/api/auth/login', (req, res) => {
+    const db = req.db;
+    const email = cleanText(req.body?.email, 160).toLowerCase();
+    const password = String(req.body?.password ?? '');
+    const key = `${req.ip}:${email}`;
+    if (tooManyAttempts(key)) {
+      return fail(res, 429, 'too_many_attempts', 'Too many attempts, try again later');
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
-      return res.status(400).json({ error: 'تاريخ التسليم مطلوب بصيغة صحيحة' });
+    const user = db.users.find((entry) => String(entry.email).toLowerCase() === email);
+    if (!user || !verifyPassword(password, user.salt, user.passwordHash)) {
+      registerFailure(key);
+      return fail(res, 401, 'invalid_credentials', 'Invalid email or password');
     }
-    const item = {
-      id: randomUUID(),
-      subjectId,
-      title,
-      description: cleanText(req.body?.description, 800),
-      dueDate,
-      done: false,
-      createdAt: new Date().toISOString(),
-    };
-    db.homework.push(item);
-    saveDb();
-    res.status(201).json(homeworkWithSubject(db, item));
+    loginAttempts.delete(key);
+    const token = createSession(user.id);
+    res.setHeader('Set-Cookie', cookieHeader(token));
+    res.json({ user: publicUser(user) });
   });
 
-  app.patch('/api/homework/:id', (req, res) => {
-    const db = getDb();
-    const item = db.homework.find((entry) => entry.id === req.params.id);
-    if (!item) return res.status(404).json({ error: 'الواجب غير موجود' });
-    if (typeof req.body?.done === 'boolean') item.done = req.body.done;
-    if (typeof req.body?.title === 'string' && req.body.title.trim()) {
-      item.title = cleanText(req.body.title, 200);
-    }
-    saveDb();
-    res.json(homeworkWithSubject(db, item));
-  });
-
-  app.delete('/api/homework/:id', (req, res) => {
-    const db = getDb();
-    const index = db.homework.findIndex((entry) => entry.id === req.params.id);
-    if (index === -1) return res.status(404).json({ error: 'الواجب غير موجود' });
-    db.homework.splice(index, 1);
-    saveDb();
+  app.post('/api/auth/logout', (req, res) => {
+    destroySession(readSessionToken(req));
+    res.setHeader('Set-Cookie', clearCookieHeader());
     res.json({ ok: true });
   });
 
-  app.get('/api/grades', (req, res) => {
-    const db = getDb();
-    const subjects = subjectMap(db);
-    const items = [...db.grades]
-      .sort((a, b) => String(b.date).localeCompare(String(a.date)))
-      .map((grade) => ({ ...withSubject(grade, subjects), percent: gradePercent(num(grade.score), num(grade.max)) }));
+  app.get('/api/auth/me', (req, res) => {
+    res.json({ user: publicUser(req.user) });
+  });
 
-    const bySubject = db.subjects
-      .map((subject) => {
-        const subjectGrades = items.filter((grade) => grade.subjectId === subject.id);
-        const score = subjectGrades.reduce((sum, grade) => sum + num(grade.score), 0);
-        const max = subjectGrades.reduce((sum, grade) => sum + num(grade.max), 0);
-        return {
-          subjectId: subject.id,
-          subjectName: subject.name,
-          teacher: subject.teacher,
-          color: subject.color,
-          count: subjectGrades.length,
-          average: max ? Math.round((score / max) * 1000) / 10 : 0,
-        };
-      })
-      .filter((entry) => entry.count > 0)
-      .sort((a, b) => b.average - a.average);
-
-    const totalScore = db.grades.reduce((sum, grade) => sum + num(grade.score), 0);
-    const totalMax = db.grades.reduce((sum, grade) => sum + num(grade.max), 0);
-
+  app.get('/api/meta', requireAuth, (req, res) => {
+    const db = req.db;
     res.json({
-      items,
-      bySubject,
-      overall: totalMax ? Math.round((totalScore / totalMax) * 1000) / 10 : 0,
-      totalScore: Math.round(totalScore * 10) / 10,
-      totalMax: Math.round(totalMax * 10) / 10,
+      settings: db.settings,
+      user: publicUser(req.user),
+      categories: CATEGORIES,
+      activityStatuses: ACTIVITY_STATUSES,
+      clubStatuses: CLUB_STATUSES,
+      reportStatuses: REPORT_STATUSES,
+      levels: LEVELS,
+      meetingDays: MEETING_DAYS,
+      years: [db.settings.year, schoolYear()].filter((value, index, list) => list.indexOf(value) === index),
+      clubs: db.clubs.map((club) => ({ id: club.id, name: club.name, status: club.status, color: club.color })),
+      canCreateClubs: req.user.role === 'admin',
     });
   });
 
-  app.post('/api/grades', (req, res) => {
-    const db = getDb();
-    const subjectId = cleanText(req.body?.subjectId, 100);
-    const title = cleanText(req.body?.title, 200);
-    const score = Number(req.body?.score);
-    const max = Number(req.body?.max);
-    const date = cleanText(req.body?.date, 20) || todayISO();
-    if (!db.subjects.some((subject) => subject.id === subjectId)) {
-      return res.status(400).json({ error: 'المادة الدراسية غير صحيحة' });
-    }
-    if (!title) return res.status(400).json({ error: 'اسم التقييم مطلوب' });
-    if (!Number.isFinite(score) || score < 0) return res.status(400).json({ error: 'الدرجة غير صحيحة' });
-    if (!Number.isFinite(max) || max <= 0) return res.status(400).json({ error: 'الدرجة العظمى غير صحيحة' });
-    if (score > max) return res.status(400).json({ error: 'الدرجة لا يمكن أن تتجاوز الدرجة العظمى' });
-    const grade = { id: randomUUID(), subjectId, title, score, max, date };
-    db.grades.push(grade);
-    saveDb();
-    res.status(201).json({ ...grade, percent: gradePercent(score, max) });
+  app.get('/api/dashboard', requireAuth, (req, res) => {
+    const year = cleanText(req.query.year, 12) || req.db.settings.year;
+    res.json(buildDashboard(req.db, year));
   });
 
-  app.delete('/api/grades/:id', (req, res) => {
-    const db = getDb();
-    const index = db.grades.findIndex((entry) => entry.id === req.params.id);
-    if (index === -1) return res.status(404).json({ error: 'التقييم غير موجود' });
-    db.grades.splice(index, 1);
-    saveDb();
-    res.json({ ok: true });
-  });
+  /* ------------------------------ Clubs ------------------------------ */
 
-  app.get('/api/attendance', (req, res) => {
-    const db = getDb();
-    const records = [...db.attendance].sort((a, b) => b.date.localeCompare(a.date));
-    const count = (status) => records.filter((record) => record.status === status).length;
-    const present = count('present');
-    const late = count('late');
-    const absent = count('absent');
-    const excused = count('excused');
-    const total = records.length;
-    res.json({
-      records,
-      summary: {
-        total,
-        present,
-        late,
-        absent,
-        excused,
-        rate: total ? Math.round(((present + late) / total) * 1000) / 10 : 0,
-      },
-      statuses: ATTENDANCE_STATUSES,
-    });
-  });
-
-  app.post('/api/attendance', (req, res) => {
-    const db = getDb();
-    const date = cleanText(req.body?.date, 20) || todayISO();
-    const status = cleanText(req.body?.status, 20);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      return res.status(400).json({ error: 'التاريخ غير صحيح' });
-    }
-    if (!ATTENDANCE_STATUSES.includes(status)) {
-      return res.status(400).json({ error: 'حالة الحضور غير صحيحة' });
-    }
-    const existing = db.attendance.find((record) => record.date === date);
-    if (existing) {
-      existing.status = status;
-      existing.note = cleanText(req.body?.note, 300);
-      saveDb();
-      return res.json(existing);
-    }
-    const record = { id: randomUUID(), date, status, note: cleanText(req.body?.note, 300) };
-    db.attendance.push(record);
-    saveDb();
-    res.status(201).json(record);
-  });
-
-  app.delete('/api/attendance/:id', (req, res) => {
-    const db = getDb();
-    const index = db.attendance.findIndex((entry) => entry.id === req.params.id);
-    if (index === -1) return res.status(404).json({ error: 'السجل غير موجود' });
-    db.attendance.splice(index, 1);
-    saveDb();
-    res.json({ ok: true });
-  });
-
-  app.get('/api/announcements', (req, res) => {
-    const items = [...getDb().announcements].sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return String(b.createdAt).localeCompare(String(a.createdAt));
-    });
-    res.json(items);
-  });
-
-  app.post('/api/announcements', (req, res) => {
-    const db = getDb();
-    const title = cleanText(req.body?.title, 200);
-    const body = cleanText(req.body?.body, 2000);
-    if (!title) return res.status(400).json({ error: 'عنوان الإعلان مطلوب' });
-    if (!body) return res.status(400).json({ error: 'نص الإعلان مطلوب' });
-    const announcement = {
-      id: randomUUID(),
-      title,
-      body,
-      author: cleanText(req.body?.author, 120) || db.student?.school || 'إدارة المدرسة',
-      pinned: Boolean(req.body?.pinned),
-      createdAt: new Date().toISOString(),
+  app.get('/api/clubs', requireAuth, (req, res) => {
+    const db = req.db;
+    const status = cleanText(req.query.status, 20) || 'all';
+    const category = cleanText(req.query.category, 40);
+    const search = cleanText(req.query.search, 120).toLowerCase();
+    const matches = (value) => {
+      if (!search) return true;
+      if (!value) return false;
+      if (typeof value === 'string') return value.toLowerCase().includes(search);
+      return `${value.ar ?? ''} ${value.fr ?? ''}`.toLowerCase().includes(search);
     };
-    db.announcements.unshift(announcement);
-    saveDb();
-    res.status(201).json(announcement);
-  });
+    const items = db.clubs
+      .filter((club) => (status === 'all' ? true : club.status === status))
+      .filter((club) => (category ? club.category === category : true))
+      .filter((club) => matches(club.name) || matches(club.description) || matches(club.coordinatorName))
+      .map((club) => clubSummary(db, club))
+      .sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active') || b.activityCount - a.activityCount);
 
-  app.delete('/api/announcements/:id', (req, res) => {
-    const db = getDb();
-    const index = db.announcements.findIndex((entry) => entry.id === req.params.id);
-    if (index === -1) return res.status(404).json({ error: 'الإعلان غير موجود' });
-    db.announcements.splice(index, 1);
-    saveDb();
-    res.json({ ok: true });
-  });
-
-  app.get('/api/events', (req, res) => {
-    const items = [...getDb().events].sort((a, b) => a.date.localeCompare(b.date));
-    res.json(items);
-  });
-
-  app.post('/api/events', (req, res) => {
-    const db = getDb();
-    const title = cleanText(req.body?.title, 200);
-    const date = cleanText(req.body?.date, 20);
-    if (!title) return res.status(400).json({ error: 'عنوان الحدث مطلوب' });
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      return res.status(400).json({ error: 'تاريخ الحدث مطلوب بصيغة صحيحة' });
-    }
-    const event = {
-      id: randomUUID(),
-      title,
-      date,
-      time: cleanText(req.body?.time, 10) || '08:00',
-      place: cleanText(req.body?.place, 120),
-      type: cleanText(req.body?.type, 40) || 'نشاط',
-    };
-    db.events.push(event);
-    saveDb();
-    res.status(201).json(event);
-  });
-
-  app.delete('/api/events/:id', (req, res) => {
-    const db = getDb();
-    const index = db.events.findIndex((entry) => entry.id === req.params.id);
-    if (index === -1) return res.status(404).json({ error: 'الحدث غير موجود' });
-    db.events.splice(index, 1);
-    saveDb();
-    res.json({ ok: true });
-  });
-
-  app.get('/api/clubs', (req, res) => {
-    const db = getDb();
-    const items = [...db.clubs]
-      .sort((a, b) => Number(Boolean(b.joined)) - Number(Boolean(a.joined)) || String(a.name).localeCompare(String(b.name), 'ar'))
-      .map((club) => ({
-        ...club,
-        spotsLeft: Math.max(0, num(club.capacity) - num(club.members)),
-        fillRate: num(club.capacity) ? Math.round((num(club.members) / num(club.capacity)) * 100) : 0,
-        dayName: DAY_NAMES[num(club.day)] ?? '',
-      }));
     res.json({
       items,
       summary: {
         total: db.clubs.length,
-        joined: db.clubs.filter((club) => club.joined).length,
-        members: db.clubs.reduce((sum, club) => sum + num(club.members), 0),
-        categories: [...new Set(db.clubs.map((club) => club.category))],
+        active: db.clubs.filter((club) => club.status === 'active').length,
+        archived: db.clubs.filter((club) => club.status === 'archived').length,
+        members: db.clubs.reduce((sum, club) => sum + (club.members?.length ?? 0), 0),
+        activities: db.activities.length,
       },
     });
   });
 
-  app.post('/api/clubs', (req, res) => {
-    const db = getDb();
-    const name = cleanText(req.body?.name, 120);
-    if (!name) return res.status(400).json({ error: 'اسم النادي مطلوب' });
-    const capacity = Math.round(num(req.body?.capacity, 30));
-    if (!Number.isFinite(capacity) || capacity <= 0) {
-      return res.status(400).json({ error: 'عدد المقاعد غير صحيح' });
+  app.get('/api/clubs/:id', requireAuth, (req, res) => {
+    const db = req.db;
+    const club = findClub(db, req.params.id);
+    if (!club) return fail(res, 404, 'not_found', 'Club not found');
+    const activities = db.activities
+      .filter((activity) => activity.clubId === club.id)
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .map((activity) => enrichActivity(db, activity));
+    const activityIds = new Set(activities.map((activity) => activity.id));
+    const reports = db.reports
+      .filter((report) => activityIds.has(report.activityId))
+      .map((report) => enrichReport(db, report))
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    res.json({
+      ...clubSummary(db, club),
+      activities,
+      reports,
+      canManage: canManageClub(req.user, club),
+    });
+  });
+
+  function validateClubInput(body, { partial = false } = {}) {
+    const errors = {};
+    const data = {};
+    if (!partial || body.name !== undefined) {
+      if (!hasText(body.name)) errors.name = 'required';
+      else data.name = localized(body.name, 160);
     }
+    if (!partial || body.category !== undefined) {
+      if (!CATEGORIES.includes(body.category)) errors.category = 'invalid';
+      else data.category = body.category;
+    }
+    if (!partial || body.description !== undefined) data.description = localized(body.description, 2000);
+    if (!partial || body.objectives !== undefined) data.objectives = localizedList(body.objectives, 8);
+    if (!partial || body.levels !== undefined) {
+      const levels = Array.isArray(body.levels) ? body.levels.filter((level) => LEVELS.includes(level)) : [];
+      data.levels = levels;
+    }
+    if (!partial || body.coordinatorName !== undefined) data.coordinatorName = localized(body.coordinatorName, 160);
+    if (!partial || body.coordinatorId !== undefined) {
+      data.coordinatorId = body.coordinatorId ? cleanText(body.coordinatorId, 60) : null;
+    }
+    if (!partial || body.emoji !== undefined) data.emoji = cleanText(body.emoji, 8) || '📘';
+    if (!partial || body.image !== undefined) data.image = cleanText(body.image, 300);
+    if (!partial || body.color !== undefined) {
+      const color = cleanText(body.color, 20);
+      data.color = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#2f6df0';
+    }
+    if (!partial || body.status !== undefined) {
+      if (!CLUB_STATUSES.includes(body.status)) errors.status = 'invalid';
+      else data.status = body.status;
+    }
+    if (!partial || body.meetingDay !== undefined) {
+      data.meetingDay = MEETING_DAYS.includes(body.meetingDay) ? body.meetingDay : '';
+    }
+    if (!partial || body.meetingTime !== undefined) {
+      data.meetingTime = isTime(body.meetingTime) ? body.meetingTime : '';
+    }
+    if (!partial || body.room !== undefined) data.room = localized(body.room, 160);
+    return { data, errors };
+  }
+
+  app.post('/api/clubs', requireAuth, (req, res) => {
+    const db = req.db;
+    const { data, errors } = validateClubInput(req.body ?? {});
+    if (Object.keys(errors).length) return fail(res, 400, 'validation', JSON.stringify(errors));
+    const coordinatorId = req.user.role === 'coordinator' ? req.user.id : data.coordinatorId;
     const club = {
-      id: randomUUID(),
-      name,
-      category: cleanText(req.body?.category, 40) || 'عام',
-      supervisor: cleanText(req.body?.supervisor, 120) || db.student?.advisor || 'مشرف النادي',
-      description: cleanText(req.body?.description, 800),
-      day: Math.min(6, Math.max(0, Math.round(num(req.body?.day, 1)))),
-      time: cleanText(req.body?.time, 10) || '12:15',
-      room: cleanText(req.body?.room, 120),
-      members: 0,
-      capacity,
-      joined: Boolean(req.body?.joined),
-      color: cleanText(req.body?.color, 20) || '#4f6df5',
+      id: `club-${randomUUID()}`,
+      ...data,
+      coordinatorId: coordinatorId || null,
+      members: [],
+      createdAt: new Date().toISOString(),
     };
     db.clubs.push(club);
     saveDb();
-    res.status(201).json(club);
+    res.status(201).json(clubSummary(db, club));
   });
 
-  app.patch('/api/clubs/:id', (req, res) => {
-    const db = getDb();
-    const club = db.clubs.find((entry) => entry.id === req.params.id);
-    if (!club) return res.status(404).json({ error: 'النادي غير موجود' });
-    if (typeof req.body?.joined === 'boolean' && req.body.joined !== club.joined) {
-      if (req.body.joined && num(club.members) >= num(club.capacity)) {
-        return res.status(400).json({ error: 'اكتمل العدد المسموح في هذا النادي' });
-      }
-      club.joined = req.body.joined;
-      club.members = Math.max(0, num(club.members) + (club.joined ? 1 : -1));
-    }
+  app.patch('/api/clubs/:id', requireAuth, (req, res) => {
+    const db = req.db;
+    const club = findClub(db, req.params.id);
+    if (!club) return fail(res, 404, 'not_found', 'Club not found');
+    if (!canManageClub(req.user, club)) return fail(res, 403, 'forbidden', 'Not allowed to manage this club');
+    const { data, errors } = validateClubInput(req.body ?? {}, { partial: true });
+    if (Object.keys(errors).length) return fail(res, 400, 'validation', JSON.stringify(errors));
+    if (req.user.role !== 'admin') delete data.coordinatorId;
+    Object.assign(club, data, { updatedAt: new Date().toISOString() });
     saveDb();
-    res.json({
-      ...club,
-      spotsLeft: Math.max(0, num(club.capacity) - num(club.members)),
-      fillRate: num(club.capacity) ? Math.round((num(club.members) / num(club.capacity)) * 100) : 0,
-      dayName: DAY_NAMES[num(club.day)] ?? '',
-    });
+    res.json(clubSummary(db, club));
   });
 
-  app.delete('/api/clubs/:id', (req, res) => {
-    const db = getDb();
-    const index = db.clubs.findIndex((entry) => entry.id === req.params.id);
-    if (index === -1) return res.status(404).json({ error: 'النادي غير موجود' });
-    db.clubs.splice(index, 1);
-    db.activities.forEach((activity) => {
-      if (activity.clubId === req.params.id) activity.clubId = null;
-    });
+  app.delete('/api/clubs/:id', requireAuth, (req, res) => {
+    const db = req.db;
+    const club = findClub(db, req.params.id);
+    if (!club) return fail(res, 404, 'not_found', 'Club not found');
+    if (req.user.role !== 'admin') return fail(res, 403, 'forbidden', 'Only the administrator can delete a club');
+    if (db.activities.some((activity) => activity.clubId === club.id)) {
+      return fail(res, 409, 'club_has_activities', 'Archive the club instead of deleting it');
+    }
+    db.clubs = db.clubs.filter((entry) => entry.id !== club.id);
     saveDb();
     res.json({ ok: true });
   });
 
-  app.get('/api/activities', (req, res) => {
-    const db = getDb();
-    const clubs = new Map(db.clubs.map((club) => [club.id, club]));
-    const items = [...db.activities]
-      .sort((a, b) => String(a.date).localeCompare(String(b.date)))
-      .map((activity) => {
-        const club = clubs.get(activity.clubId);
-        return {
-          ...activity,
-          clubName: club?.name ?? 'نشاط مدرسي',
-          color: club?.color ?? '#4f6df5',
-          dayName: DAY_NAMES[new Date(`${activity.date}T12:00:00`).getDay()] ?? '',
-        };
-      });
+  app.post('/api/clubs/:id/members', requireAuth, (req, res) => {
+    const db = req.db;
+    const club = findClub(db, req.params.id);
+    if (!club) return fail(res, 404, 'not_found', 'Club not found');
+    if (!canManageClub(req.user, club)) return fail(res, 403, 'forbidden', 'Not allowed to manage this club');
+    const name = localized(req.body?.name, 120);
+    if (!hasText(name)) return fail(res, 400, 'validation', 'Member name is required');
+    const level = LEVELS.includes(req.body?.level) ? req.body.level : LEVELS[0];
+    const role = ['member', 'president', 'secretary', 'treasurer'].includes(req.body?.role)
+      ? req.body.role
+      : 'member';
+    club.members = Array.isArray(club.members) ? club.members : [];
+    const member = { id: randomUUID(), name, level, role };
+    club.members.push(member);
+    saveDb();
+    res.status(201).json(member);
+  });
+
+  app.delete('/api/clubs/:id/members/:memberId', requireAuth, (req, res) => {
+    const db = req.db;
+    const club = findClub(db, req.params.id);
+    if (!club) return fail(res, 404, 'not_found', 'Club not found');
+    if (!canManageClub(req.user, club)) return fail(res, 403, 'forbidden', 'Not allowed to manage this club');
+    const before = club.members?.length ?? 0;
+    club.members = (club.members ?? []).filter((member) => member.id !== req.params.memberId);
+    if (club.members.length === before) return fail(res, 404, 'not_found', 'Member not found');
+    saveDb();
+    res.json({ ok: true });
+  });
+
+  /* --------------------------- Activities --------------------------- */
+
+  app.get('/api/activities', requireAuth, (req, res) => {
+    const db = req.db;
+    const year = cleanText(req.query.year, 12);
+    const month = cleanText(req.query.month, 7);
+    const clubId = cleanText(req.query.clubId, 60);
+    const status = cleanText(req.query.status, 20);
+    const category = cleanText(req.query.category, 40);
+    const scope = cleanText(req.query.scope, 20);
+    const search = cleanText(req.query.search, 120).toLowerCase();
     const today = todayISO();
+
+    const items = db.activities
+      .filter((activity) => (year ? String(activity.year) === year : true))
+      .filter((activity) => (month ? String(activity.date).startsWith(month) : true))
+      .filter((activity) => (clubId ? activity.clubId === clubId : true))
+      .filter((activity) => (status ? activity.status === status : true))
+      .filter((activity) => (category ? activity.category === category : true))
+      .filter((activity) => {
+        if (scope === 'upcoming') return activity.date >= today;
+        if (scope === 'past') return activity.date < today;
+        if (scope === 'awaiting') {
+          return activity.status === 'completed' && reportForActivity(db, activity.id)?.status !== 'submitted';
+        }
+        return true;
+      })
+      .filter((activity) => {
+        if (!search) return true;
+        const haystack = [
+          activity.title?.ar,
+          activity.title?.fr,
+          typeof activity.title === 'string' ? activity.title : '',
+          activity.description?.ar,
+          activity.description?.fr,
+          activity.location?.ar,
+          activity.location?.fr,
+          activity.coordinatorName?.ar,
+          activity.coordinatorName?.fr,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(search);
+      })
+      .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time))
+      .map((activity) => enrichActivity(db, activity));
+
     res.json({
       items,
       summary: {
         total: items.length,
-        registered: items.filter((item) => item.registered).length,
-        upcoming: items.filter((item) => item.date >= today).length,
-        clubs: new Set(items.map((item) => item.clubId).filter(Boolean)).size,
+        planned: items.filter((item) => item.status === 'planned').length,
+        inProgress: items.filter((item) => item.status === 'in_progress').length,
+        completed: items.filter((item) => item.status === 'completed').length,
+        postponed: items.filter((item) => item.status === 'postponed').length,
+        cancelled: items.filter((item) => item.status === 'cancelled').length,
+        upcoming: items.filter((item) => item.date >= today && item.status !== 'cancelled').length,
+        awaitingReports: items.filter((item) => item.awaitingReport).length,
       },
+      years: [...new Set(db.activities.map((activity) => activity.year))].sort(),
     });
   });
 
-  app.post('/api/activities', (req, res) => {
-    const db = getDb();
-    const title = cleanText(req.body?.title, 200);
-    const date = cleanText(req.body?.date, 20);
-    if (!title) return res.status(400).json({ error: 'عنوان النشاط مطلوب' });
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      return res.status(400).json({ error: 'تاريخ النشاط مطلوب بصيغة صحيحة' });
+  app.get('/api/activities/:id', requireAuth, (req, res) => {
+    const db = req.db;
+    const activity = db.activities.find((entry) => entry.id === req.params.id);
+    if (!activity) return fail(res, 404, 'not_found', 'Activity not found');
+    const club = findClub(db, activity.clubId);
+    const report = reportForActivity(db, activity.id);
+    res.json({
+      ...enrichActivity(db, activity),
+      club: club ? clubSummary(db, club) : null,
+      report: report ? enrichReport(db, report) : null,
+      canManage: canManageActivity(req.user, activity, db),
+    });
+  });
+
+  function validateActivityInput(body, { partial = false } = {}) {
+    const errors = {};
+    const data = {};
+    if (!partial || body.title !== undefined) {
+      if (!hasText(body.title)) errors.title = 'required';
+      else data.title = localized(body.title, 200);
     }
-    const clubId = cleanText(req.body?.clubId, 100);
-    if (clubId && !db.clubs.some((club) => club.id === clubId)) {
-      return res.status(400).json({ error: 'النادي غير موجود' });
+    if (!partial || body.date !== undefined) {
+      if (!isDate(body.date)) errors.date = 'invalid';
+      else data.date = body.date;
     }
+    if (!partial || body.time !== undefined) data.time = isTime(body.time) ? body.time : '08:00';
+    if (!partial || body.category !== undefined) {
+      if (!CATEGORIES.includes(body.category)) errors.category = 'invalid';
+      else data.category = body.category;
+    }
+    if (!partial || body.clubId !== undefined) {
+      data.clubId = cleanText(body.clubId, 60) || null;
+    }
+    if (!partial || body.status !== undefined) {
+      if (!ACTIVITY_STATUSES.includes(body.status)) errors.status = 'invalid';
+      else data.status = body.status;
+    }
+    if (!partial || body.description !== undefined) data.description = localized(body.description, 3000);
+    if (!partial || body.objectives !== undefined) data.objectives = localized(body.objectives, 2000);
+    if (!partial || body.audience !== undefined) data.audience = localized(body.audience, 200);
+    if (!partial || body.location !== undefined) data.location = localized(body.location, 200);
+    if (!partial || body.resources !== undefined) data.resources = localized(body.resources, 1000);
+    if (!partial || body.coordinatorName !== undefined) {
+      data.coordinatorName = localized(body.coordinatorName, 160);
+    }
+    return { data, errors };
+  }
+
+  app.post('/api/activities', requireAuth, (req, res) => {
+    const db = req.db;
+    const { data, errors } = validateActivityInput(req.body ?? {});
+    if (Object.keys(errors).length) return fail(res, 400, 'validation', JSON.stringify(errors));
+    if (data.clubId && !findClub(db, data.clubId)) return fail(res, 400, 'club_required', 'Club not found');
+    if (!data.clubId) return fail(res, 400, 'club_required', 'A club is required');
+    const club = findClub(db, data.clubId);
+    if (!canManageClub(req.user, club)) return fail(res, 403, 'forbidden', 'Not allowed to plan for this club');
     const activity = {
-      id: randomUUID(),
-      title,
-      clubId: clubId || null,
-      category: cleanText(req.body?.category, 40) || 'نشاط',
-      description: cleanText(req.body?.description, 800),
-      date,
-      time: cleanText(req.body?.time, 10) || '08:00',
-      place: cleanText(req.body?.place, 120),
-      audience: cleanText(req.body?.audience, 120) || 'جميع الطلاب',
-      registered: Boolean(req.body?.registered),
+      id: `act-${randomUUID()}`,
+      ...data,
+      coordinatorName: hasText(data.coordinatorName) ? data.coordinatorName : club.coordinatorName,
+      year: schoolYear(new Date(`${data.date}T12:00:00`)),
+      createdAt: new Date().toISOString(),
     };
     db.activities.push(activity);
     saveDb();
-    res.status(201).json(activity);
+    res.status(201).json(enrichActivity(db, activity));
   });
 
-  app.patch('/api/activities/:id', (req, res) => {
-    const db = getDb();
+  app.patch('/api/activities/:id', requireAuth, (req, res) => {
+    const db = req.db;
     const activity = db.activities.find((entry) => entry.id === req.params.id);
-    if (!activity) return res.status(404).json({ error: 'النشاط غير موجود' });
-    if (typeof req.body?.registered === 'boolean') activity.registered = req.body.registered;
+    if (!activity) return fail(res, 404, 'not_found', 'Activity not found');
+    if (!canManageActivity(req.user, activity, db)) return fail(res, 403, 'forbidden', 'Not allowed to edit');
+    const { data, errors } = validateActivityInput(req.body ?? {}, { partial: true });
+    if (Object.keys(errors).length) return fail(res, 400, 'validation', JSON.stringify(errors));
+    if (data.clubId) {
+      const club = findClub(db, data.clubId);
+      if (!club) return fail(res, 400, 'club_required', 'Club not found');
+      if (!canManageClub(req.user, club)) return fail(res, 403, 'forbidden', 'Not allowed to plan for this club');
+    }
+    Object.assign(activity, data, { updatedAt: new Date().toISOString() });
+    if (data.date) activity.year = schoolYear(new Date(`${data.date}T12:00:00`));
     saveDb();
-    res.json(activity);
+    res.json(enrichActivity(db, activity));
   });
 
-  app.delete('/api/activities/:id', (req, res) => {
-    const db = getDb();
-    const index = db.activities.findIndex((entry) => entry.id === req.params.id);
-    if (index === -1) return res.status(404).json({ error: 'النشاط غير موجود' });
-    db.activities.splice(index, 1);
+  app.delete('/api/activities/:id', requireAuth, (req, res) => {
+    const db = req.db;
+    const activity = db.activities.find((entry) => entry.id === req.params.id);
+    if (!activity) return fail(res, 404, 'not_found', 'Activity not found');
+    if (!canManageActivity(req.user, activity, db)) return fail(res, 403, 'forbidden', 'Not allowed to delete');
+    db.activities = db.activities.filter((entry) => entry.id !== activity.id);
+    db.reports = db.reports.filter((report) => report.activityId !== activity.id);
     saveDb();
     res.json({ ok: true });
   });
 
+  /* ---------------------------- Reports ---------------------------- */
+
+  app.get('/api/reports', requireAuth, (req, res) => {
+    const db = req.db;
+    const status = cleanText(req.query.status, 20);
+    const clubId = cleanText(req.query.clubId, 60);
+    const search = cleanText(req.query.search, 120).toLowerCase();
+    const items = db.reports
+      .filter((report) => (status ? report.status === status : true))
+      .map((report) => enrichReport(db, report))
+      .filter((report) => {
+        if (!clubId) return true;
+        const activity = db.activities.find((entry) => entry.id === report.activityId);
+        return activity?.clubId === clubId;
+      })
+      .filter((report) => {
+        if (!search) return true;
+        return [report.activityTitle?.ar, report.activityTitle?.fr, report.clubName?.ar, report.clubName?.fr]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(search);
+      })
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+
+    res.json({
+      items,
+      summary: {
+        total: items.length,
+        submitted: items.filter((item) => item.status === 'submitted').length,
+        drafts: items.filter((item) => item.status === 'draft').length,
+        participants: items
+          .filter((item) => item.status === 'submitted')
+          .reduce((sum, item) => sum + num(item.participants), 0),
+      },
+    });
+  });
+
+  app.get('/api/reports/:id', requireAuth, (req, res) => {
+    const db = req.db;
+    const report = db.reports.find((entry) => entry.id === req.params.id);
+    if (!report) return fail(res, 404, 'not_found', 'Report not found');
+    const activity = db.activities.find((entry) => entry.id === report.activityId) ?? null;
+    const club = activity ? findClub(db, activity.clubId) : null;
+    res.json({
+      ...enrichReport(db, report),
+      activity: activity ? enrichActivity(db, activity) : null,
+      club,
+      canManage: activity ? canManageActivity(req.user, activity, db) : req.user.role === 'admin',
+    });
+  });
+
+  function validateReportInput(body, { partial = false } = {}) {
+    const errors = {};
+    const data = {};
+    const textFields = ['objectives', 'steps', 'carriedOut', 'results', 'difficulties', 'recommendations', 'location'];
+    for (const field of textFields) {
+      if (!partial || body[field] !== undefined) data[field] = localized(body[field], 4000);
+    }
+    if (!partial || body.date !== undefined) {
+      if (!isDate(body.date)) errors.date = 'invalid';
+      else data.date = body.date;
+    }
+    if (!partial || body.participants !== undefined) {
+      const participants = Math.round(num(body.participants, -1));
+      if (participants < 0) errors.participants = 'invalid';
+      else data.participants = participants;
+    }
+    if (!partial || body.photos !== undefined) {
+      data.photos = Array.isArray(body.photos)
+        ? body.photos
+            .filter((photo) => photo && typeof photo.url === 'string')
+            .map((photo) => ({
+              id: cleanText(photo.id, 60) || randomUUID(),
+              url: cleanText(photo.url, 300),
+              caption: localized(photo.caption, 200),
+            }))
+            .slice(0, 12)
+        : [];
+    }
+    if (!partial || body.documents !== undefined) {
+      data.documents = Array.isArray(body.documents)
+        ? body.documents
+            .filter((document) => document && typeof document.url === 'string')
+            .map((document) => ({
+              id: cleanText(document.id, 60) || randomUUID(),
+              url: cleanText(document.url, 300),
+              name: cleanText(document.name, 200) || 'document',
+              size: num(document.size, 0),
+            }))
+            .slice(0, 10)
+        : [];
+    }
+    if (body.status !== undefined) {
+      if (!REPORT_STATUSES.includes(body.status)) errors.status = 'invalid';
+      else data.status = body.status;
+    }
+    return { data, errors };
+  }
+
+  function reportCompletion(report) {
+    const required = ['objectives', 'steps', 'carriedOut', 'results'];
+    const missing = required.filter((field) => textLength(report[field]) < 3);
+    if (num(report.participants) <= 0) missing.push('participants');
+    return missing;
+  }
+
+  app.post('/api/reports', requireAuth, (req, res) => {
+    const db = req.db;
+    const activity = db.activities.find((entry) => entry.id === cleanText(req.body?.activityId, 60));
+    if (!activity) return fail(res, 400, 'activity_required', 'Activity not found');
+    if (!canManageActivity(req.user, activity, db)) return fail(res, 403, 'forbidden', 'Not allowed to report on this activity');
+    if (reportForActivity(db, activity.id)) {
+      return fail(res, 409, 'duplicate_report', 'A report already exists for this activity');
+    }
+    const { data, errors } = validateReportInput(req.body ?? {});
+    if (Object.keys(errors).length) return fail(res, 400, 'validation', JSON.stringify(errors));
+    const now = new Date().toISOString();
+    const report = {
+      id: `report-${randomUUID()}`,
+      activityId: activity.id,
+      status: 'draft',
+      date: data.date ?? activity.date,
+      location: data.location ?? activity.location ?? '',
+      objectives: data.objectives ?? activity.objectives ?? '',
+      steps: data.steps ?? '',
+      participants: data.participants ?? 0,
+      carriedOut: data.carriedOut ?? '',
+      results: data.results ?? '',
+      difficulties: data.difficulties ?? '',
+      recommendations: data.recommendations ?? '',
+      photos: data.photos ?? [],
+      documents: data.documents ?? [],
+      submittedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.reports.push(report);
+    saveDb();
+    res.status(201).json(enrichReport(db, report));
+  });
+
+  app.patch('/api/reports/:id', requireAuth, (req, res) => {
+    const db = req.db;
+    const report = db.reports.find((entry) => entry.id === req.params.id);
+    if (!report) return fail(res, 404, 'not_found', 'Report not found');
+    const activity = db.activities.find((entry) => entry.id === report.activityId);
+    if (!activity || !canManageActivity(req.user, activity, db)) {
+      return fail(res, 403, 'forbidden', 'Not allowed to edit this report');
+    }
+    const { data, errors } = validateReportInput(req.body ?? {}, { partial: true });
+    if (Object.keys(errors).length) return fail(res, 400, 'validation', JSON.stringify(errors));
+    const wantsSubmit = data.status === 'submitted';
+    const next = { ...report, ...data, updatedAt: new Date().toISOString() };
+    if (wantsSubmit) {
+      const missing = reportCompletion(next);
+      if (missing.length) {
+        return res.status(400).json({
+          error: 'Report is incomplete',
+          code: 'report_incomplete',
+          missing,
+        });
+      }
+      next.submittedAt = new Date().toISOString();
+      if (activity.status !== 'completed') activity.status = 'completed';
+    }
+    if (data.status === 'draft') {
+      next.status = 'draft';
+      next.submittedAt = null;
+    }
+    Object.assign(report, next);
+    saveDb();
+    res.json(enrichReport(db, report));
+  });
+
+  app.delete('/api/reports/:id', requireAuth, (req, res) => {
+    const db = req.db;
+    const report = db.reports.find((entry) => entry.id === req.params.id);
+    if (!report) return fail(res, 404, 'not_found', 'Report not found');
+    const activity = db.activities.find((entry) => entry.id === report.activityId);
+    if (!activity || !canManageActivity(req.user, activity, db)) {
+      return fail(res, 403, 'forbidden', 'Not allowed to delete this report');
+    }
+    db.reports = db.reports.filter((entry) => entry.id !== report.id);
+    saveDb();
+    res.json({ ok: true });
+  });
+
+  /* ---------------------------- Uploads ---------------------------- */
+
+  app.post('/api/uploads', requireAuth, (req, res) => {
+    const decoded = decodeUpload(req.body ?? {});
+    if (decoded.error) {
+      return fail(res, 400, 'upload_invalid', `Upload rejected: ${decoded.error}`);
+    }
+    const fileName = `${randomUUID()}.${decoded.extension}`;
+    const directory = uploadsDir();
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, fileName), decoded.buffer);
+    res.status(201).json({
+      url: `/api/files/${fileName}`,
+      name: cleanText(req.body?.name, 200) || fileName,
+      size: decoded.buffer.length,
+      mime: decoded.mime,
+      kind: decoded.mime.startsWith('image/') ? 'image' : 'document',
+    });
+  });
+
+  app.get('/api/files/:name', requireAuth, (req, res) => {
+    const name = path.basename(req.params.name);
+    if (!FILE_PATTERN.test(name)) return fail(res, 404, 'not_found', 'File not found');
+    const filePath = path.join(uploadsDir(), name);
+    if (!fs.existsSync(filePath)) return fail(res, 404, 'not_found', 'File not found');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.sendFile(filePath);
+  });
+
   app.use('/api', (req, res) => {
-    res.status(404).json({ error: 'المسار غير موجود' });
+    fail(res, 404, 'not_found', 'Endpoint not found');
   });
 
   if (fs.existsSync(distDir)) {
@@ -565,8 +955,9 @@ export function createApp() {
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    console.error('خطأ في الخادم:', err.message);
-    res.status(500).json({ error: 'حدث خطأ غير متوقع في الخادم' });
+    console.error('Server error:', err.message);
+    if (res.headersSent) return;
+    res.status(500).json({ error: 'Unexpected server error', code: 'server_error' });
   });
 
   return app;
