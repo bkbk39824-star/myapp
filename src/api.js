@@ -1,55 +1,63 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-export async function apiFetch(path, options = {}) {
-  const response = await fetch(`/api${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
-  });
+export class ApiError extends Error {
+  constructor(message, { code = 'server_error', status = 0, payload = null } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+    this.status = status;
+    this.payload = payload;
+  }
+}
+
+export async function apiFetch(path, { method = 'GET', body } = {}) {
+  let response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+      credentials: 'same-origin',
+    });
+  } catch {
+    throw new ApiError('network', { code: 'network' });
+  }
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(payload?.error || 'تعذر إتمام العملية، حاول مرة أخرى');
+    throw new ApiError(payload?.error || 'Request failed', {
+      code: payload?.code || 'server_error',
+      status: response.status,
+      payload,
+    });
   }
   return payload;
 }
 
-export function useApi(path) {
+export function useApi(path, { skip = false } = {}) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!skip);
+  const counter = useRef(0);
 
-  const reload = useCallback(async () => {
+  const load = useCallback(async () => {
+    if (skip || !path) return;
+    const current = counter.current + 1;
+    counter.current = current;
     setLoading(true);
     setError(null);
     try {
-      setData(await apiFetch(path));
+      const result = await apiFetch(path);
+      if (counter.current === current) setData(result);
     } catch (err) {
-      setError(err.message);
+      if (counter.current === current) setError(err);
     } finally {
-      setLoading(false);
+      if (counter.current === current) setLoading(false);
     }
-  }, [path]);
+  }, [path, skip]);
 
   useEffect(() => {
-    let active = true;
-    (async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const result = await apiFetch(path);
-        if (active) setData(result);
-      } catch (err) {
-        if (active) setError(err.message);
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [path]);
+    load();
+  }, [load]);
 
-  return { data, error, loading, reload };
+  return { data, error, loading, reload: load, setData };
 }

@@ -1,78 +1,98 @@
-export const AR_MONTHS = [
-  'يناير',
-  'فبراير',
-  'مارس',
-  'أبريل',
-  'مايو',
-  'يونيو',
-  'يوليو',
-  'أغسطس',
-  'سبتمبر',
-  'أكتوبر',
-  'نوفمبر',
-  'ديسمبر',
-];
-
-export const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-
-export const ATTENDANCE_LABELS = {
-  present: 'حاضر',
-  absent: 'غائب',
-  late: 'متأخر',
-  excused: 'بعذر',
-};
+export function cn(...values) {
+  return values.filter(Boolean).join(' ');
+}
 
 export function todayISO() {
   const now = new Date();
-  const pad = (value) => String(value).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const offset = now.getTimezoneOffset();
+  return new Date(now.getTime() - offset * 60 * 1000).toISOString().slice(0, 10);
 }
 
-export function formatDate(iso) {
-  if (!iso) return '';
-  const [year, month, day] = String(iso).slice(0, 10).split('-').map(Number);
-  if (!year || !month || !day) return String(iso);
-  return `${day} ${AR_MONTHS[month - 1]} ${year}`;
+export function currentSchoolYear(date = new Date()) {
+  const year = date.getFullYear();
+  const startYear = date.getMonth() + 1 >= 9 ? year : year - 1;
+  return `${startYear}/${startYear + 1}`;
 }
 
-export function formatDateTime(value) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-  const pad = (v) => String(v).padStart(2, '0');
-  return `${formatDate(`${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`)} · ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+/** أشهر الموسم الدراسي من شتنبر إلى غشت: ['2026-09', …] */
+export function schoolYearMonths(year) {
+  const startYear = Number(String(year || currentSchoolYear()).split('/')[0]);
+  const months = [];
+  for (let index = 0; index < 12; index += 1) {
+    const month = ((8 + index) % 12) + 1;
+    const calendarYear = index < 4 ? startYear : startYear + 1;
+    months.push(`${calendarYear}-${String(month).padStart(2, '0')}`);
+  }
+  return months;
 }
 
-export function dayNameOf(iso) {
-  const date = new Date(`${String(iso).slice(0, 10)}T12:00:00`);
-  if (Number.isNaN(date.getTime())) return '';
-  return DAY_NAMES[date.getDay()];
+export function addMonths(monthKey, delta) {
+  const [year, month] = String(monthKey).split('-').map(Number);
+  const date = new Date(year, month - 1 + delta, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 }
 
-export function dueLabel(iso) {
-  const due = new Date(`${String(iso).slice(0, 10)}T12:00:00`);
-  const today = new Date();
-  today.setHours(12, 0, 0, 0);
-  if (Number.isNaN(due.getTime())) return { text: formatDate(iso), tone: 'neutral' };
-  const diff = Math.round((due - today) / 86400000);
-  if (diff < 0) return { text: `متأخر ${Math.abs(diff)} يوم`, tone: 'danger' };
-  if (diff === 0) return { text: 'يُسلَّم اليوم', tone: 'danger' };
-  if (diff === 1) return { text: 'غداً', tone: 'warn' };
-  if (diff < 7) return { text: `بعد ${diff} أيام`, tone: 'warn' };
-  return { text: formatDate(iso), tone: 'neutral' };
+export function currentMonthKey() {
+  return todayISO().slice(0, 7);
 }
 
-export function percentTone(percent) {
-  if (percent >= 90) return 'excellent';
-  if (percent >= 75) return 'good';
-  if (percent >= 60) return 'fair';
-  return 'weak';
+/** قراءة قيمة محتوى ثنائي اللغة */
+export function contentOf(value, lang = 'ar') {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string' || typeof value === 'number') return String(value);
+  return value[lang] ?? value.fr ?? value.ar ?? '';
 }
 
-export function gradeLabel(percent) {
-  if (percent >= 90) return 'ممتاز';
-  if (percent >= 80) return 'جيد جداً';
-  if (percent >= 70) return 'جيد';
-  if (percent >= 60) return 'مقبول';
-  return 'يحتاج تحسين';
+/** تعديل نسخة واحدة من محتوى ثنائي اللغة مع الحفاظ على الأخرى */
+export function withContent(value, lang, text) {
+  const base = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  return { ar: base.ar ?? '', fr: base.fr ?? '', [lang]: text };
+}
+
+export function contentIsEmpty(value) {
+  if (value === null || value === undefined) return true;
+  if (typeof value === 'string') return value.trim().length === 0;
+  return !String(value.ar ?? '').trim() && !String(value.fr ?? '').trim();
+}
+
+export function formatBytes(bytes) {
+  const size = Number(bytes) || 0;
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(0)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('read_failed'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export const STATUS_TONES = {
+  planned: 'info',
+  in_progress: 'violet',
+  completed: 'success',
+  postponed: 'warning',
+  cancelled: 'danger',
+  active: 'success',
+  archived: 'muted',
+  draft: 'warning',
+  submitted: 'success',
+  awaiting: 'warning',
+};
+
+export function isoWeekday(dateString) {
+  const date = new Date(`${dateString}T12:00:00`);
+  const day = date.getDay();
+  return day === 0 ? 6 : day - 1;
+}
+
+export function monthDays(monthKey) {
+  const [year, month] = String(monthKey).split('-').map(Number);
+  const total = new Date(year, month, 0).getDate();
+  const firstWeekday = isoWeekday(`${monthKey}-01`);
+  return { total, firstWeekday };
 }
