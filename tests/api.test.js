@@ -15,7 +15,7 @@ let server;
 let base;
 
 before(async () => {
-  server = createApp().listen(0, '127.0.0.1');
+  server = createApp().listen(0, '0.0.0.0');
   await once(server, 'listening');
   base = `http://127.0.0.1:${server.address().port}`;
 });
