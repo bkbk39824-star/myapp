@@ -11,9 +11,11 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch(path, { method = 'GET', body } = {}) {
+  // Callers pass API paths such as '/api/clubs'; uploads are absolute too.
+  const url = /^(\/api\/|\/uploads\/|https?:\/\/)/.test(path) ? path : `/api${path}`;
   let response;
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(url, {
       method,
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
