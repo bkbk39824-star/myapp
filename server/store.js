@@ -20,6 +20,15 @@ function load() {
     const raw = fs.readFileSync(DATA_FILE, 'utf8');
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.subjects)) throw new Error('invalid data file');
+    // ترحيل الملفات المحفوظة قبل إضافة الأندية والأنشطة الموازية
+    if (!Array.isArray(parsed.clubs) || !Array.isArray(parsed.activities)) {
+      const seed = createSeed();
+      if (!Array.isArray(parsed.clubs)) parsed.clubs = seed.clubs;
+      if (!Array.isArray(parsed.activities)) parsed.activities = seed.activities;
+      db = parsed;
+      persist();
+      return db;
+    }
     db = parsed;
   } catch {
     db = createSeed();
