@@ -1,193 +1,302 @@
-import { Badge, Card, Empty, ErrorNote, Loading, ProgressBar, StatCard } from '../components/ui.jsx';
-import { dueLabel, formatDate, formatDateTime, gradeLabel, percentTone } from '../utils.js';
+import { useApi } from '../api.js';
+import { useI18n } from '../i18n.js';
+import { BarChart, DonutChart, HBars } from '../components/charts.jsx';
+import {
+  Badge,
+  Card,
+  EmptyState,
+  ErrorBox,
+  Icon,
+  LinkButton,
+  Loading,
+  PageHeader,
+  Progress,
+  StatCard,
+  StatusBadge,
+} from '../components/ui.jsx';
 
-export default function Dashboard({ overview }) {
-  const { data, loading, error, reload } = overview;
+const STATUS_TONE = {
+  planned: 'indigo',
+  in_progress: 'violet',
+  completed: 'green',
+  postponed: 'amber',
+  cancelled: 'rose',
+};
 
-  if (loading && !data) return <Loading label="جارٍ تحميل لوحة التحكم…" />;
-  if (error && !data) return <ErrorNote message={error} onRetry={reload} />;
+export default function Dashboard() {
+  const { t, localize, formatDate, formatMonth } = useI18n();
+  const { data, loading, error, reload } = useApi('/api/dashboard');
+
+  if (loading && !data) return <Loading />;
+  if (error && !data) return <ErrorBox error={error} onRetry={reload} />;
   if (!data) return null;
 
-  const { student, today, stats, upcomingHomework, upcomingEvents, announcements } = data;
-  const firstName = student?.name?.split(' ')[0] ?? '';
+  const { stats, monthly, statusBreakdown, categoryBreakdown, clubStats, awaiting, upcoming, recentReports } = data;
+
+  const monthlyData = monthly.map((entry) => ({
+    key: entry.month,
+    label: formatMonth(entry.month, { month: 'short' }),
+    value: entry.total,
+    secondary: entry.completed,
+  }));
+
+  const statusSlices = (statusBreakdown ?? []).map((entry) => ({
+    key: entry.status,
+    label: t(`status.${entry.status}`),
+    value: entry.count,
+    tone: STATUS_TONE[entry.status] ?? 'indigo',
+  }));
+
+  const categoryData = (categoryBreakdown ?? []).map((entry) => ({
+    key: entry.category,
+    label: t(`cat.${entry.category}`),
+    value: entry.count,
+  }));
 
   return (
-    <div className="stack">
-      <section className="hero">
-        <div className="hero-text">
-          <p className="hero-eyebrow">{student?.school}</p>
-          <h2>أهلاً بك، {firstName} 👋</h2>
-          <p className="hero-sub">
-            {student?.grade} · {student?.section} · المرشد الطلابي {student?.advisor}
-          </p>
-          <div className="hero-chips">
-            <span className="chip">رقم الطالب: {student?.studentNumber}</span>
-            <span className="chip">اليوم: {today.dayName} · {formatDate(today.date)}</span>
-          </div>
-        </div>
-        <div className="hero-score">
-          <span className="hero-score-value">{stats.average}%</span>
-          <span className="hero-score-label">المعدل العام · {gradeLabel(stats.average)}</span>
-        </div>
-      </section>
+    <div className="page">
+      <PageHeader
+        eyebrow={`${t('app.schoolYear')} ${data.year}`}
+        title={t('dash.title')}
+        subtitle={t('dash.subtitle')}
+        actions={
+          <>
+            <LinkButton href="#/activities/new" icon="plus">
+              {t('act.new')}
+            </LinkButton>
+            <LinkButton href="#/reports" variant="ghost" icon="reports">
+              {t('nav.reports')}
+            </LinkButton>
+          </>
+        }
+      />
 
-      <div className="stats-grid">
+      <div className="kpi-grid">
         <StatCard
-          icon="📚"
-          label="واجبات متبقية"
-          value={stats.homeworkPending}
-          hint={`${stats.homeworkDone} واجب مكتمل`}
+          label={t('dash.activeClubs')}
+          value={stats.activeClubs}
+          icon="clubs"
           tone="indigo"
+          hint={`${stats.members} ${t('dash.members')}`}
         />
         <StatCard
-          icon="✅"
-          label="نسبة الحضور"
-          value={`${stats.attendanceRate}%`}
-          hint={`${stats.absent} غياب من ${stats.attendanceTotal} يوم`}
-          tone="teal"
-        />
-        <StatCard
-          icon="📈"
-          label="المعدل العام"
-          value={`${stats.average}%`}
-          hint={`${stats.subjects} مواد دراسية`}
+          label={t('dash.plannedActivities')}
+          value={stats.planned}
+          icon="program"
           tone="violet"
+          hint={`${stats.totalActivities} ${t('dash.total')}`}
         />
         <StatCard
-          icon="🎉"
-          label="أحداث قادمة"
-          value={stats.eventsUpcoming}
-          hint="في التقويم المدرسي"
+          label={t('dash.completedActivities')}
+          value={stats.completed}
+          icon="check"
+          tone="green"
+          hint={`${stats.inProgress} ${t('status.in_progress')}`}
+        />
+        <StatCard
+          label={t('dash.upcoming')}
+          value={stats.upcoming}
+          icon="calendar"
+          tone="teal"
+          hint={t('act.scope.upcoming')}
+        />
+        <StatCard
+          label={t('dash.awaitingReports')}
+          value={stats.awaitingReports}
+          icon="reports"
           tone="amber"
+          hint={t('rep.awaitingHint')}
+        />
+        <StatCard
+          label={t('dash.participants')}
+          value={stats.participants}
+          icon="users"
+          tone="slate"
+          hint={`${stats.reportsSubmitted} ${t('rep.submitted')}`}
         />
       </div>
 
-      <div className="two-col">
-        <Card title="حصص اليوم" subtitle={`${today.dayName} · ${today.lessons.length} حصة`}>
-          {today.lessons.length === 0 ? (
-            <Empty icon="🌤️" text="لا توجد حصص اليوم، استمتع بيومك!" />
+      <div className="grid grid-2-1">
+        <Card title={t('dash.monthlyStats')} subtitle={t('dash.completedVsPlanned')}>
+          <BarChart data={monthlyData} />
+        </Card>
+
+        <Card title={t('dash.statusBreakdown')} subtitle={t('dash.annualStats')}>
+          <DonutChart
+            slices={statusSlices}
+            centerLabel={t('dash.total')}
+            centerValue={stats.totalActivities}
+          />
+        </Card>
+      </div>
+
+      <div className="grid grid-2">
+        <Card title={t('dash.byCategory')} subtitle={t('dash.annualStats')}>
+          {categoryData.length ? (
+            <HBars data={categoryData} tone="teal" />
           ) : (
-            <ul className="timeline">
-              {today.lessons.map((lesson) => (
-                <li key={lesson.id} className="timeline-item">
-                  <span className="timeline-time">{lesson.start}</span>
-                  <span className="timeline-dot" style={{ background: lesson.color }} aria-hidden="true" />
-                  <div className="timeline-body">
-                    <p className="timeline-title">{lesson.subjectName}</p>
-                    <p className="timeline-meta">{lesson.teacher} · {lesson.room}</p>
+            <EmptyState icon="activities" title={t('common.empty')} />
+          )}
+        </Card>
+
+        <Card title={t('dash.reportRate')} subtitle={`${stats.reportsSubmitted} / ${stats.completed}`}>
+          <div className="report-rate">
+            <p className="report-rate-value">{stats.reportRate}%</p>
+            <Progress value={stats.reportRate} tone="green" label={t('dash.completion')} />
+            <div className="rate-split">
+              <div>
+                <span>{t('status.draft')}</span>
+                <strong>{stats.reportsDraft}</strong>
+              </div>
+              <div>
+                <span>{t('status.submitted')}</span>
+                <strong>{stats.reportsSubmitted}</strong>
+              </div>
+              <div>
+                <span>{t('dash.awaitingReports')}</span>
+                <strong>{stats.awaitingReports}</strong>
+              </div>
+            </div>
+            <LinkButton href="#/reports" variant="ghost" size="sm" icon="arrow">
+              {t('dash.viewAll')}
+            </LinkButton>
+          </div>
+        </Card>
+      </div>
+
+      <div className="grid grid-2">
+        <Card
+          title={t('dash.awaitingList')}
+          subtitle={t('rep.awaitingHint')}
+          actions={
+            <LinkButton href="#/reports" variant="ghost" size="sm">
+              {t('dash.viewAll')}
+            </LinkButton>
+          }
+        >
+          {awaiting.length ? (
+            <ul className="list">
+              {awaiting.slice(0, 5).map((activity) => (
+                <li key={activity.id} className="list-item">
+                  <span className="list-dot" style={{ background: activity.clubColor }} />
+                  <div className="list-main">
+                    <a href={`#/activities/${activity.id}`} className="list-title">
+                      {localize(activity.title)}
+                    </a>
+                    <p className="list-meta">
+                      {localize(activity.clubName)} · {formatDate(activity.date)}
+                    </p>
                   </div>
-                  <span className="timeline-end">{lesson.end}</span>
+                  <LinkButton
+                    href={activity.reportId ? `#/reports/${activity.reportId}/edit` : `#/reports/new/${activity.id}`}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    {activity.reportId ? t('common.edit') : t('dash.writeReport')}
+                  </LinkButton>
                 </li>
               ))}
             </ul>
+          ) : (
+            <EmptyState icon="check" title={t('dash.noAwaiting')} />
           )}
         </Card>
 
         <Card
-          title="واجبات قادمة"
-          subtitle="الأقرب موعداً أولاً"
-          action={
-            <button type="button" className="btn btn-ghost btn-sm" onClick={reload}>
-              تحديث
-            </button>
+          title={t('dash.upcomingActivities')}
+          subtitle={t('act.timeline')}
+          actions={
+            <LinkButton href="#/activities" variant="ghost" size="sm">
+              {t('dash.viewAll')}
+            </LinkButton>
           }
         >
-          {upcomingHomework.length === 0 ? (
-            <Empty icon="🎯" text="أنجزت كل واجباتك، عمل رائع!" />
-          ) : (
-            <ul className="task-list">
-              {upcomingHomework.map((item) => {
-                const due = dueLabel(item.dueDate);
-                return (
-                  <li key={item.id} className="task-item">
-                    <span className="task-dot" style={{ background: item.color }} aria-hidden="true" />
-                    <div className="task-body">
-                      <p className="task-title">{item.title}</p>
-                      <p className="task-meta">{item.subjectName}</p>
-                    </div>
-                    <Badge tone={due.tone}>{due.text}</Badge>
-                  </li>
-                );
-              })}
+          {upcoming.length ? (
+            <ul className="list">
+              {upcoming.map((activity) => (
+                <li key={activity.id} className="list-item">
+                  <span className="date-chip">
+                    <strong>{String(activity.date).slice(8, 10)}</strong>
+                    <small>{formatMonth(String(activity.date).slice(0, 7), { month: 'short' })}</small>
+                  </span>
+                  <div className="list-main">
+                    <a href={`#/activities/${activity.id}`} className="list-title">
+                      {localize(activity.title)}
+                    </a>
+                    <p className="list-meta">
+                      {activity.time} · {localize(activity.location)} · {localize(activity.clubName)}
+                    </p>
+                  </div>
+                  <StatusBadge status={activity.status} />
+                </li>
+              ))}
             </ul>
+          ) : (
+            <EmptyState icon="calendar" title={t('dash.noUpcoming')} />
           )}
         </Card>
       </div>
 
-      <div className="two-col">
-        <Card title="آخر الإعلانات" subtitle="من إدارة المدرسة والأنشطة">
-          {announcements.length === 0 ? (
-            <Empty icon="📣" text="لا توجد إعلانات جديدة" />
-          ) : (
-            <ul className="announce-list">
-              {announcements.map((item) => (
-                <li key={item.id} className="announce-item">
-                  <div className="announce-head">
-                    <h3>{item.title}</h3>
-                    {item.pinned && <Badge tone="amber">مثبّت</Badge>}
+      <div className="grid grid-2">
+        <Card title={t('dash.recentReports')} subtitle={t('rep.allReports')}>
+          {recentReports.length ? (
+            <ul className="list">
+              {recentReports.map((report) => (
+                <li key={report.id} className="list-item">
+                  <span className="list-icon">
+                    <Icon name="document" size={17} />
+                  </span>
+                  <div className="list-main">
+                    <a href={`#/reports/${report.id}`} className="list-title">
+                      {localize(report.activityTitle)}
+                    </a>
+                    <p className="list-meta">
+                      {localize(report.clubName)} · {formatDate(report.date)} · {report.participants}{' '}
+                      {t('common.participants')}
+                    </p>
                   </div>
-                  <p className="announce-body">{item.body}</p>
-                  <p className="announce-meta">{item.author} · {formatDateTime(item.createdAt)}</p>
+                  <StatusBadge status={report.status} />
                 </li>
               ))}
             </ul>
+          ) : (
+            <EmptyState icon="reports" title={t('dash.noReports')} />
           )}
         </Card>
 
-        <Card title="أحداث قادمة" subtitle="اختبارات وأنشطة">
-          {upcomingEvents.length === 0 ? (
-            <Empty icon="🗓️" text="لا توجد أحداث قادمة" />
-          ) : (
-            <ul className="event-list">
-              {upcomingEvents.map((event) => (
-                <li key={event.id} className="event-item">
-                  <div className="event-date">
-                    <span className="event-day">{formatDate(event.date).split(' ')[0]}</span>
-                    <span className="event-month">{formatDate(event.date).split(' ')[1]}</span>
-                  </div>
-                  <div className="event-body">
-                    <p className="event-title">{event.title}</p>
-                    <p className="event-meta">{event.type} · {event.place} · {event.time}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+        <Card title={t('dash.byClub')} subtitle={t('clubs.activities')}>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{t('common.club')}</th>
+                  <th>{t('clubs.members')}</th>
+                  <th>{t('clubs.activities')}</th>
+                  <th>{t('status.completed')}</th>
+                  <th>{t('clubs.reports')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {clubStats.map((club) => (
+                  <tr key={club.id}>
+                    <td>
+                      <a href={`#/clubs/${club.id}`} className="club-name-cell">
+                        <span className="club-dot" style={{ background: club.color }} />
+                        {localize(club.name)}
+                        {club.status === 'archived' ? <Badge tone="muted">{t('status.archived')}</Badge> : null}
+                      </a>
+                    </td>
+                    <td>{club.members}</td>
+                    <td>{club.activities}</td>
+                    <td>{club.completed}</td>
+                    <td>{club.reports}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Card>
       </div>
-
-      <Card title="مؤشرات سريعة" subtitle="نسبة إنجاز الواجبات والحضور">
-        <div className="indicator">
-          <div className="indicator-head">
-            <span>إنجاز الواجبات</span>
-            <span className="indicator-value">
-              {stats.homeworkDone} / {stats.homeworkDone + stats.homeworkPending}
-            </span>
-          </div>
-          <ProgressBar
-            value={
-              stats.homeworkDone + stats.homeworkPending
-                ? Math.round((stats.homeworkDone / (stats.homeworkDone + stats.homeworkPending)) * 100)
-                : 0
-            }
-            tone="indigo"
-          />
-        </div>
-        <div className="indicator">
-          <div className="indicator-head">
-            <span>الحضور والانتظام</span>
-            <span className="indicator-value">{stats.attendanceRate}%</span>
-          </div>
-          <ProgressBar value={stats.attendanceRate} tone={percentTone(stats.attendanceRate)} />
-        </div>
-        <div className="indicator">
-          <div className="indicator-head">
-            <span>المعدل الدراسي</span>
-            <span className="indicator-value">{stats.average}%</span>
-          </div>
-          <ProgressBar value={stats.average} tone={percentTone(stats.average)} />
-        </div>
-      </Card>
     </div>
   );
 }
