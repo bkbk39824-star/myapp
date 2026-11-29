@@ -354,7 +354,8 @@ export function createApp() {
       return fail(res, 429, 'too_many_attempts', 'Too many attempts, try again later');
     }
     const user = db.users.find((entry) => String(entry.email).toLowerCase() === email);
-    if (!user || !verifyPassword(password, user.salt, user.passwordHash)) {
+    const passwordHash = user?.passwordHash ?? user?.hash;
+    if (!user || !verifyPassword(password, user.salt, passwordHash)) {
       registerFailure(key);
       return fail(res, 401, 'invalid_credentials', 'Invalid email or password');
     }
