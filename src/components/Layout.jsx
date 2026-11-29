@@ -99,9 +99,9 @@ export function AppShell({ path, children }) {
             </div>
           ) : null}
           <div className="user-card">
-            <span className="avatar">{String(user?.name ?? 'U').slice(0, 1)}</span>
+            <span className="avatar">{(localize(user?.name) || 'U').slice(0, 1)}</span>
             <div>
-              <strong>{user?.name}</strong>
+              <strong>{localize(user?.name)}</strong>
               <small>{t(user?.role === 'admin' ? 'auth.adminRole' : 'auth.coordinatorRole')}</small>
             </div>
           </div>
