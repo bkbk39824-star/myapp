@@ -1,9 +1,9 @@
 {
-  "name": "school-life",
+  "name": "educlubs",
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "تطبيق الحياة المدرسية — جدول دراسي، واجبات، درجات، حضور، إعلانات وأحداث",
+  "description": "EduClubs — منصة تدبير الأندية التربوية والأنشطة الموازية | Gestion des clubs éducatifs et du programme annuel d'activités",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
