@@ -84,6 +84,23 @@ export const STATUS_TONES = {
   awaiting: 'warning',
 };
 
+export function splitLines(text) {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+export function parseValidation(error) {
+  if (!error || error.code !== 'validation') return {};
+  try {
+    const parsed = JSON.parse(error.message);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export function isoWeekday(dateString) {
   const date = new Date(`${dateString}T12:00:00`);
   const day = date.getDay();
