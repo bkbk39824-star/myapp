@@ -40,6 +40,13 @@ const strings = {
   'common.error': { ar: 'تعذر تحميل البيانات', fr: 'Impossible de charger les données' },
   'common.retry': { ar: 'إعادة المحاولة', fr: 'Réessayer' },
   'common.none': { ar: 'لا شيء', fr: 'Aucun' },
+  'common.onePerLine': { ar: 'سطر واحد لكل هدف', fr: 'Un objectif par ligne' },
+  'clubs.identity': { ar: 'بطاقة النادي', fr: 'Identité du club' },
+  'clubs.settings': { ar: 'إعدادات النادي', fr: 'Paramètres du club' },
+  'clubs.formHint': {
+    ar: 'املأ بطاقة النادي باللغة العربية أو الفرنسية، ثم أكمل النسخة الثانية لاحقاً.',
+    fr: 'Remplissez la fiche en arabe ou en français, puis complétez la seconde langue.'
+  },
   'common.add': { ar: 'إضافة', fr: 'Ajouter' },
   'common.remove': { ar: 'حذف', fr: 'Retirer' },
   'common.actions': { ar: 'إجراءات', fr: 'Actions' },
