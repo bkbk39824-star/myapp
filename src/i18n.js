@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 /**
  * قاموس الواجهة: كل مفتاح يحمل النسختين العربية والفرنسية.
@@ -400,7 +400,7 @@ export function I18nProvider({ children }) {
     [lang, setLang, t],
   );
 
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+  return createElement(I18nContext.Provider, { value }, children);
 }
 
 export function useI18n() {
