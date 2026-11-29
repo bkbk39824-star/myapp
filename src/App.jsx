@@ -8,6 +8,8 @@ import Grades from './pages/Grades.jsx';
 import Attendance from './pages/Attendance.jsx';
 import Announcements from './pages/Announcements.jsx';
 import Events from './pages/Events.jsx';
+import Clubs from './pages/Clubs.jsx';
+import Activities from './pages/Activities.jsx';
 
 const TABS = [
   { id: 'dashboard', label: 'لوحة التحكم', icon: '🏠', title: 'لوحة التحكم', subtitle: 'ملخص يومك الدراسي في نظرة واحدة' },
@@ -17,6 +19,8 @@ const TABS = [
   { id: 'attendance', label: 'الحضور', icon: '✅', title: 'الحضور والغياب', subtitle: 'سجل حضورك اليومي ونسبتك' },
   { id: 'announcements', label: 'الإعلانات', icon: '📣', title: 'إعلانات المدرسة', subtitle: 'أحدث التعميمات والأخبار المدرسية' },
   { id: 'events', label: 'الأحداث', icon: '🎉', title: 'الأحداث والمناسبات', subtitle: 'الاختبارات والأنشطة القادمة' },
+  { id: 'clubs', label: 'الأندية التربوية', icon: '🤝', title: 'الأندية التربوية', subtitle: 'انضم إلى أندية المدرسة وتابع مشرفيها ومواعيد لقاءاتها' },
+  { id: 'activities', label: 'الأنشطة الموازية', icon: '🎭', title: 'برنامج الأنشطة الموازية', subtitle: 'الأنشطة والمسابقات والرحلات وسجّل مشاركتك' },
 ];
 
 export default function App() {
@@ -83,6 +87,8 @@ export default function App() {
           {tab === 'attendance' && <Attendance onChanged={overview.reload} />}
           {tab === 'announcements' && <Announcements onChanged={overview.reload} />}
           {tab === 'events' && <Events onChanged={overview.reload} />}
+          {tab === 'clubs' && <Clubs onChanged={overview.reload} />}
+          {tab === 'activities' && <Activities onChanged={overview.reload} />}
         </main>
 
         <footer className="footer">

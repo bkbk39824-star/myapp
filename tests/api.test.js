@@ -207,6 +207,72 @@ test('إضافة حدث ورفض تاريخ غير صحيح', async () => {
   await send('DELETE', `/api/events/${created.body.id}`);
 });
 
+test('الأندية التربوية: القائمة والانضمام والمغادرة والإنشاء والحذف', async () => {
+  const list = await get('/api/clubs');
+  assert.equal(list.status, 200);
+  assert.ok(list.body.items.length >= 5);
+  assert.equal(list.body.summary.total, list.body.items.length);
+  assert.ok(list.body.items.every((club) => club.dayName && typeof club.fillRate === 'number'));
+
+  const target = list.body.items.find((club) => !club.joined);
+  const before = target.members;
+
+  const joined = await send('PATCH', `/api/clubs/${target.id}`, { joined: true });
+  assert.equal(joined.status, 200);
+  assert.equal(joined.body.joined, true);
+  assert.equal(joined.body.members, before + 1);
+
+  const left = await send('PATCH', `/api/clubs/${target.id}`, { joined: false });
+  assert.equal(left.status, 200);
+  assert.equal(left.body.joined, false);
+  assert.equal(left.body.members, before);
+
+  const created = await send('POST', '/api/clubs', { name: 'نادي آلي', category: 'علمي', capacity: 12 });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.members, 0);
+
+  const noName = await send('POST', '/api/clubs', { name: '   ' });
+  assert.equal(noName.status, 400);
+
+  const removed = await send('DELETE', `/api/clubs/${created.body.id}`);
+  assert.equal(removed.status, 200);
+});
+
+test('برنامج الأنشطة الموازية: التسجيل والإضافة ورفض تاريخ خاطئ', async () => {
+  const list = await get('/api/activities');
+  assert.equal(list.status, 200);
+  assert.ok(list.body.items.length >= 5);
+  assert.ok(list.body.items.every((item) => item.clubName && item.dayName));
+  assert.equal(list.body.summary.total, list.body.items.length);
+
+  const target = list.body.items.find((item) => !item.registered);
+  const registered = await send('PATCH', `/api/activities/${target.id}`, { registered: true });
+  assert.equal(registered.status, 200);
+  assert.equal(registered.body.registered, true);
+  await send('PATCH', `/api/activities/${target.id}`, { registered: false });
+
+  const clubs = await get('/api/clubs');
+  const created = await send('POST', '/api/activities', {
+    title: 'نشاط آلي',
+    date: '2026-12-20',
+    time: '10:00',
+    place: 'قاعة الأنشطة',
+    clubId: clubs.body.items[0].id,
+  });
+  assert.equal(created.status, 201);
+
+  const after = await get('/api/activities');
+  const found = after.body.items.find((item) => item.id === created.body.id);
+  assert.ok(found);
+  assert.equal(found.clubName, clubs.body.items[0].name);
+
+  const invalid = await send('POST', '/api/activities', { title: 'نشاط', date: 'غداً' });
+  assert.equal(invalid.status, 400);
+
+  const removed = await send('DELETE', `/api/activities/${created.body.id}`);
+  assert.equal(removed.status, 200);
+});
+
 test('المسارات غير المعروفة تعيد 404 بصيغة JSON', async () => {
   const result = await get('/api/unknown');
   assert.equal(result.status, 404);

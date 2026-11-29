@@ -1326,3 +1326,158 @@ ul {
     align-items: flex-start;
   }
 }
+
+/* ---------- الأندية التربوية ---------- */
+.club-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.club-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--indigo);
+  border-radius: 16px;
+}
+
+.club-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.club-name {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.club-desc {
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--ink-soft);
+}
+
+.club-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.club-members {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.club-members-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.club-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+}
+
+/* ---------- برنامج الأنشطة الموازية ---------- */
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.activity-item {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid var(--indigo);
+  border-radius: 16px;
+}
+
+.activity-date {
+  display: grid;
+  place-items: center;
+  min-width: 58px;
+  padding: 8px 6px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-align: center;
+}
+
+.activity-day {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.activity-month {
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.activity-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.activity-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.activity-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.activity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.activity-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (max-width: 720px) {
+  .club-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .activity-item {
+    flex-wrap: wrap;
+  }
+  .activity-actions {
+    flex-direction: row;
+    width: 100%;
+  }
+}
