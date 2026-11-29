@@ -1,391 +1,644 @@
 import { randomUUID } from 'node:crypto';
+import { hashPassword } from './auth.js';
 
-export const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const DAY = 24 * 60 * 60 * 1000;
 
-export const PERIODS = [
-  { period: 1, start: '07:30', end: '08:15', label: 'الحصة الأولى' },
-  { period: 2, start: '08:20', end: '09:05', label: 'الحصة الثانية' },
-  { period: 3, start: '09:10', end: '09:55', label: 'الحصة الثالثة' },
-  { period: 4, start: '10:00', end: '10:25', label: 'الفسحة', isBreak: true },
-  { period: 5, start: '10:30', end: '11:15', label: 'الحصة الرابعة' },
-  { period: 6, start: '11:20', end: '12:05', label: 'الحصة الخامسة' },
-  { period: 7, start: '12:10', end: '12:55', label: 'الحصة السادسة' },
-];
-
-const SUBJECT_SEED = [
-  { name: 'الرياضيات', teacher: 'أ. سارة العتيبي', room: 'قاعة ١٠١', color: '#4f6df5' },
-  { name: 'اللغة العربية', teacher: 'أ. خالد الحربي', room: 'قاعة ١٠٢', color: '#e0699b' },
-  { name: 'العلوم', teacher: 'أ. منى القحطاني', room: 'مختبر العلوم', color: '#12a594' },
-  { name: 'اللغة الإنجليزية', teacher: 'أ. يوسف الشمري', room: 'قاعة ٢٠٣', color: '#f2994a' },
-  { name: 'الحاسب الآلي', teacher: 'أ. ريم الدوسري', room: 'معمل الحاسب', color: '#8b5cf6' },
-  { name: 'الدراسات الاجتماعية', teacher: 'أ. فهد المطيري', room: 'قاعة ١٠٥', color: '#0ea5e9' },
-  { name: 'التربية الإسلامية', teacher: 'أ. عبدالله الزهراني', room: 'قاعة ١٠٦', color: '#16a34a' },
-  { name: 'التربية البدنية', teacher: 'أ. ماجد السبيعي', room: 'الملعب', color: '#ef4444' },
-];
-
-const HOMEWORK_SEED = [
-  { subject: 'الرياضيات', title: 'حل تمارين المعادلات التربيعية', description: 'التمارين من ١ إلى ١٢ في صفحة ٤٥ من كتاب الطالب.', dueInDays: 1, done: false },
-  { subject: 'اللغة العربية', title: 'تلخيص نص «الوطن والانتماء»', description: 'تلخيص في حدود ١٥٠ كلمة مع ذكر الأفكار الرئيسية.', dueInDays: 2, done: false },
-  { subject: 'العلوم', title: 'تقرير تجربة الانقسام الخلوي', description: 'تقرير مخبري يشمل الخطوات والملاحظات والنتيجة.', dueInDays: 4, done: false },
-  { subject: 'اللغة الإنجليزية', title: 'Writing: My Future Career', description: 'Paragraph of 120 words about your dream job.', dueInDays: -1, done: false },
-  { subject: 'الحاسب الآلي', title: 'بناء صفحة ويب بسيطة', description: 'استخدم HTML وCSS لبناء صفحة تعريفية عن نفسك.', dueInDays: 6, done: false },
-  { subject: 'التربية الإسلامية', title: 'حفظ سورة الملك (١–١٠)', description: 'التسميع أمام المعلم في الحصة القادمة.', dueInDays: -3, done: true },
-  { subject: 'الدراسات الاجتماعية', title: 'خريطة تضاريس المملكة', description: 'رسم خريطة توضح أهم التضاريس والمدن.', dueInDays: -5, done: true },
-];
-
-const ANNOUNCEMENT_SEED = [
-  {
-    title: 'اختبارات منتصف الفصل الدراسي',
-    body: 'تبدأ اختبارات منتصف الفصل الأسبوع القادم بمشيئة الله. يُرجى مراجعة جدول الاختبارات المعلّق في لوحة الإعلانات والالتزام بالحضور قبل موعد الاختبار بنصف ساعة.',
-    author: 'إدارة المدرسة',
-    pinned: true,
-    hoursAgo: 5,
-  },
-  {
-    title: 'رحلة علمية إلى مركز العلوم',
-    body: 'تنظم المدرسة رحلة علمية لطلاب الصف الثالث المتوسط يوم الخميس القادم. على الراغبين في المشاركة تسليم نموذج الموافقة إلى المرشد الطلابي.',
-    author: 'النشاط الطلابي',
-    pinned: false,
-    hoursAgo: 30,
-  },
-  {
-    title: 'تفعيل النادي العلمي',
-    body: 'يبدأ النادي العلمي نشاطه الأسبوعي كل يوم اثنين في مختبر العلوم بعد الحصة السادسة. التسجيل مفتوح لجميع الصفوف.',
-    author: 'قسم العلوم',
-    pinned: false,
-    hoursAgo: 74,
-  },
-  {
-    title: 'حملة «مدرستي نظيفة»',
-    body: 'تنطلق حملة النظافة المدرسية يوم الأحد. نرجو من جميع الطلاب المشاركة في تنظيف الفصول والمرافق.',
-    author: 'المجلس الطلابي',
-    pinned: false,
-    hoursAgo: 120,
-  },
-];
-
-const EVENT_SEED = [
-  { title: 'اختبار الرياضيات الدوري', type: 'اختبار', place: 'قاعة ١٠١', daysFromNow: 2, time: '07:30' },
-  { title: 'اجتماع مجلس الطلاب', type: 'اجتماع', place: 'قاعة الأنشطة', daysFromNow: 3, time: '11:00' },
-  { title: 'يوم المهنة المدرسي', type: 'نشاط', place: 'الساحة الرئيسية', daysFromNow: 6, time: '09:00' },
-  { title: 'مباراة كرة القدم النهائية', type: 'رياضة', place: 'الملعب', daysFromNow: 9, time: '10:00' },
-  { title: 'معرض المشاريع العلمية', type: 'معرض', place: 'المعرض المدرسي', daysFromNow: 14, time: '08:30' },
-];
-
-const CLUB_SEED = [
-  {
-    name: 'نادي العلوم والتقنية',
-    category: 'علمي',
-    supervisor: 'أ. منى القحطاني',
-    description: 'تجارب مخبرية أسبوعية، مشاريع ابتكار، وتحضير لمسابقة الأولمبياد العلمي.',
-    day: 1,
-    time: '12:15',
-    room: 'مختبر العلوم',
-    members: 28,
-    capacity: 35,
-    joined: true,
-    color: '#12a594',
-  },
-  {
-    name: 'نادي القراءة والثقافة',
-    category: 'ثقافي',
-    supervisor: 'أ. خالد الحربي',
-    description: 'قراءة مشتركة لكتاب شهري، حوار أدبي، وزيارات للمعرض الدولي للكتاب.',
-    day: 2,
-    time: '12:15',
-    room: 'مكتبة المدرسة',
-    members: 22,
-    capacity: 30,
-    joined: true,
-    color: '#e0699b',
-  },
-  {
-    name: 'نادي الحاسب والبرمجة',
-    category: 'تقني',
-    supervisor: 'أ. ريم الدوسري',
-    description: 'بناء تطبيقات ويب بسيطة، أساسيات الذكاء الاصطناعي، ومشاريع فريق.',
-    day: 3,
-    time: '12:15',
-    room: 'معمل الحاسب',
-    members: 30,
-    capacity: 30,
-    joined: false,
-    color: '#8b5cf6',
-  },
-  {
-    name: 'نادي المسرح والفنون',
-    category: 'فني',
-    supervisor: 'أ. سارة العتيبي',
-    description: 'تمثيل ومسرح مدرسي، خط عربي، وتصميم ديكور العروض السنوية.',
-    day: 0,
-    time: '12:15',
-    room: 'قاعة الأنشطة',
-    members: 18,
-    capacity: 25,
-    joined: false,
-    color: '#f2994a',
-  },
-  {
-    name: 'نادي الرياضة واللياقة',
-    category: 'رياضي',
-    supervisor: 'أ. ماجد السبيعي',
-    description: 'تدريبات لياقة أسبوعية، دوري الفصول، واستعداد لدورة المدارس الرياضية.',
-    day: 4,
-    time: '12:15',
-    room: 'الملعب',
-    members: 34,
-    capacity: 40,
-    joined: true,
-    color: '#ef4444',
-  },
-  {
-    name: 'نادي العمل التطوعي',
-    category: 'اجتماعي',
-    supervisor: 'أ. هند الغامدي',
-    description: 'مبادرات تطوعية داخل المدرسة والمجتمع، وحملات توعية صحية وبيئية.',
-    day: 2,
-    time: '12:15',
-    room: 'قاعة ١٠٦',
-    members: 25,
-    capacity: 35,
-    joined: false,
-    color: '#16a34a',
-  },
-  {
-    name: 'نادي اللغة الإنجليزية',
-    category: 'ثقافي',
-    supervisor: 'أ. يوسف الشمري',
-    description: 'محادثة إنجليزية أسبوعية، مسرح قصير، وتحضير لمسابقة الخطابة.',
-    day: 1,
-    time: '12:15',
-    room: 'قاعة ٢٠٣',
-    members: 20,
-    capacity: 28,
-    joined: false,
-    color: '#0ea5e9',
-  },
-];
-
-const ACTIVITY_SEED = [
-  {
-    title: 'مهرجان الأندية التربوية',
-    club: 'نادي المسرح والفنون',
-    category: 'ثقافي',
-    description: 'عرض تعريفي لأندية المدرسة على الساحة الرئيسية مع أركان تجريبية لكل نادٍ.',
-    daysFromNow: 2,
-    time: '09:00',
-    place: 'الساحة الرئيسية',
-    audience: 'جميع الطلاب',
-    registered: true,
-  },
-  {
-    title: 'ورشة «اصنع تجربتك» العلمية',
-    club: 'نادي العلوم والتقنية',
-    category: 'علمي',
-    description: 'ورشة عملية في مختبر العلوم لتصميم تجربة بسيطة وعرض نتائجها.',
-    daysFromNow: 4,
-    time: '12:30',
-    place: 'مختبر العلوم',
-    audience: 'الصف الثالث المتوسط',
-    registered: true,
-  },
-  {
-    title: 'مسابقة الخطابة باللغة الإنجليزية',
-    club: 'نادي اللغة الإنجليزية',
-    category: 'ثقافي',
-    description: 'مسابقة داخلية لخطاب قصير مدته ثلاث دقائق أمام لجنة تحكيم من المعلمين.',
-    daysFromNow: 6,
-    time: '10:30',
-    place: 'قاعة ٢٠٣',
-    audience: 'جميع الصفوف',
-    registered: false,
-  },
-  {
-    title: 'دوري الفصول لكرة القدم',
-    club: 'نادي الرياضة واللياقة',
-    category: 'رياضي',
-    description: 'الجولة الأولى من دوري الفصول على ملعب المدرسة بمشاركة ثمانية فرق.',
-    daysFromNow: 8,
-    time: '10:00',
-    place: 'الملعب',
-    audience: 'فرق الفصول',
-    registered: true,
-  },
-  {
-    title: 'حملة «مدرستي أجمل» التطوعية',
-    club: 'نادي العمل التطوعي',
-    category: 'اجتماعي',
-    description: 'تنظيف وتشجير ساحة المدرسة ودهان الأرصفة بمشاركة المتطوعين من الطلاب.',
-    daysFromNow: 10,
-    time: '08:30',
-    place: 'ساحة المدرسة',
-    audience: 'جميع الطلاب',
-    registered: false,
-  },
-  {
-    title: 'معرض القراءة والكتابة الإبداعية',
-    club: 'نادي القراءة والثقافة',
-    category: 'ثقافي',
-    description: 'عرض ملخصات الكتب التي قرأها الطلاب خلال الفصل مع جلسات توقيع.',
-    daysFromNow: 13,
-    time: '09:30',
-    place: 'مكتبة المدرسة',
-    audience: 'جميع الطلاب',
-    registered: false,
-  },
-  {
-    title: 'هاكاثون تطبيقات المدرسة',
-    club: 'نادي الحاسب والبرمجة',
-    category: 'تقني',
-    description: 'تحدٍ برمجي ليوم واحد لبناء تطبيق يخدم طلاب المدرسة، مع تحكيم وجوائز.',
-    daysFromNow: 17,
-    time: '08:00',
-    place: 'معمل الحاسب',
-    audience: 'طلاب النادي',
-    registered: false,
-  },
-];
-
-const GRADE_SEED = [
-  { subject: 'الرياضيات', title: 'اختبار الوحدة الأولى', score: 18, max: 20, daysAgo: 21 },
-  { subject: 'الرياضيات', title: 'الواجب التقييمي', score: 9, max: 10, daysAgo: 9 },
-  { subject: 'اللغة العربية', title: 'اختبار النحو', score: 17, max: 20, daysAgo: 18 },
-  { subject: 'اللغة العربية', title: 'التعبير الكتابي', score: 9.5, max: 10, daysAgo: 6 },
-  { subject: 'العلوم', title: 'اختبار الوحدة الثانية', score: 16, max: 20, daysAgo: 14 },
-  { subject: 'اللغة الإنجليزية', title: 'Quiz 1', score: 14, max: 15, daysAgo: 12 },
-  { subject: 'الحاسب الآلي', title: 'مشروع الجداول', score: 10, max: 10, daysAgo: 7 },
-  { subject: 'الدراسات الاجتماعية', title: 'اختبار قصير', score: 18, max: 20, daysAgo: 11 },
-  { subject: 'التربية الإسلامية', title: 'تسميع سورة الملك', score: 20, max: 20, daysAgo: 4 },
-  { subject: 'التربية البدنية', title: 'اختبار اللياقة', score: 19, max: 20, daysAgo: 5 },
-];
-
-function pad(n) {
-  return String(n).padStart(2, '0');
+function iso(date) {
+  return date.toISOString().slice(0, 10);
 }
 
-export function toISODate(date) {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+function dayOffset(days) {
+  return iso(new Date(Date.now() + days * DAY));
 }
 
-function shiftDate(days) {
-  const d = new Date();
-  d.setHours(12, 0, 0, 0);
-  d.setDate(d.getDate() + days);
-  return d;
+/** نص ثنائي اللغة: عربي / فرنسي */
+function L(ar, fr) {
+  return { ar, fr };
+}
+
+export function schoolYear(date = new Date()) {
+  const year = date.getFullYear();
+  const month = date.getMonth() + 1;
+  const start = month >= 9 ? year : year - 1;
+  return `${start}/${start + 1}`;
 }
 
 export function createSeed() {
-  const subjects = SUBJECT_SEED.map((s) => ({ id: randomUUID(), ...s }));
-  const byName = new Map(subjects.map((s) => [s.name, s]));
+  const year = schoolYear();
+  const now = new Date().toISOString();
 
-  const schedule = [];
-  for (let day = 0; day <= 4; day += 1) {
-    const periods = [1, 2, 3, 5, 6, 7];
-    periods.forEach((period, index) => {
-      const subject = subjects[(day * 3 + index * 2) % subjects.length];
-      schedule.push({
-        id: randomUUID(),
-        day,
-        period,
-        subjectId: subject.id,
-      });
-    });
-  }
+  const admin = {
+    id: 'user-admin',
+    name: L('مدير المؤسسة', 'Directeur de l’établissement'),
+    email: 'admin@educlubs.ma',
+    role: 'admin',
+    title: L('مدير المؤسسة', 'Directeur'),
+    ...hashPassword('Admin@2026'),
+    createdAt: now,
+  };
 
-  const homework = HOMEWORK_SEED.map((item) => ({
-    id: randomUUID(),
-    subjectId: byName.get(item.subject)?.id ?? subjects[0].id,
-    title: item.title,
-    description: item.description,
-    dueDate: toISODate(shiftDate(item.dueInDays)),
-    done: item.done,
-    createdAt: shiftDate(item.dueInDays - 7).toISOString(),
-  }));
+  const coordinator = {
+    id: 'user-coord',
+    name: L('سعاد بناني', 'Souad Bennani'),
+    email: 'coord@educlubs.ma',
+    role: 'coordinator',
+    title: L('أستاذة منسقة', 'Enseignante coordinatrice'),
+    ...hashPassword('Coord@2026'),
+    createdAt: now,
+  };
 
-  const announcements = ANNOUNCEMENT_SEED.map((item) => ({
-    id: randomUUID(),
-    title: item.title,
-    body: item.body,
-    author: item.author,
-    pinned: item.pinned,
-    createdAt: shiftDate(-Math.round(item.hoursAgo / 24)).toISOString(),
-  }));
+  const clubs = [
+    {
+      id: 'club-sciences',
+      name: L('نادي العلوم والابتكار', 'Club des Sciences et de l’Innovation'),
+      category: 'scientific',
+      emoji: '🔬',
+      image: '',
+      color: '#2f6df0',
+      description: L(
+        'نادٍ علمي يشتغل على التجارب البسيطة، الأندية العلمية، والمعارض التربوية من أجل تنمية روح البحث والتجريب لدى المتعلمين.',
+        'Un club scientifique consacré aux expériences simples, aux ateliers et aux expositions pédagogiques pour développer l’esprit de recherche des élèves.',
+      ),
+      objectives: [
+        L('تنمية التفكير العلمي والتجريبي لدى المتعلمين.', 'Développer la démarche scientifique et expérimentale des élèves.'),
+        L('إنجاز تجارب ومعارض علمية داخل المؤسسة.', 'Réaliser des expériences et des expositions scientifiques.'),
+        L('تشجيع العمل الجماعي والمبادرة الشخصية.', 'Encourager le travail d’équipe et l’initiative personnelle.'),
+      ],
+      levels: ['1AC', '2AC', '3AC'],
+      coordinatorId: coordinator.id,
+      coordinatorName: L('سعاد بناني', 'Souad Bennani'),
+      members: [
+        { id: 'm1', name: L('أمين العلوي', 'Amine Alaoui'), level: '2AC', role: 'president' },
+        { id: 'm2', name: L('هبة الرامي', 'Hiba Rami'), level: '3AC', role: 'member' },
+        { id: 'm3', name: L('ياسين بلحاج', 'Yassine Belhaj'), level: '1AC', role: 'member' },
+        { id: 'm4', name: L('سارة الإدريسي', 'Sara Idrissi'), level: '3AC', role: 'member' },
+      ],
+      meetingDay: 'tuesday',
+      meetingTime: '13:00',
+      room: L('مختبر العلوم', 'Laboratoire de sciences'),
+      status: 'active',
+      createdAt: dayOffset(-420),
+    },
+    {
+      id: 'club-env',
+      name: L('نادي البيئة والتنمية المستدامة', 'Club Environnement et Développement Durable'),
+      category: 'environment',
+      emoji: '🌱',
+      image: '',
+      color: '#0f9b7f',
+      description: L(
+        'نادٍ بيئي يعنى بالتشجير، تدوير النفايات، والتحسيس بأهمية المحافظة على البيئة داخل المؤسسة ومحيطها.',
+        'Un club écologique dédié au reboisement, au recyclage et à la sensibilisation à la protection de l’environnement.',
+      ),
+      objectives: [
+        L('ترسيخ الوعي البيئي لدى المتعلمين.', 'Ancrer la conscience écologique chez les élèves.'),
+        L('إنجاز أنشطة التشجير والنظافة.', 'Réaliser des actions de plantation et de propreté.'),
+        L('إرساء ثقافة تدوير النفايات.', 'Installer une culture du recyclage des déchets.'),
+      ],
+      levels: ['TC', '1BAC', '2BAC'],
+      coordinatorId: null,
+      coordinatorName: L('عبد الرحيم الشرقاوي', 'Abderrahim Cherkaoui'),
+      members: [
+        { id: 'm5', name: L('نزهة الفاسي', 'Nouzha Fassi'), level: '1BAC', role: 'president' },
+        { id: 'm6', name: L('مهدي أوبيهي', 'Mehdi Oubihi'), level: '2BAC', role: 'member' },
+        { id: 'm7', name: L('إيمان الطاهري', 'Imane Tahiri'), level: 'TC', role: 'member' },
+      ],
+      meetingDay: 'wednesday',
+      meetingTime: '13:00',
+      room: L('قاعة الأنشطة', 'Salle d’activités'),
+      status: 'active',
+      createdAt: dayOffset(-400),
+    },
+    {
+      id: 'club-reading',
+      name: L('نادي القراءة والكتابة', 'Club de Lecture et d’Écriture'),
+      category: 'cultural',
+      emoji: '📚',
+      image: '',
+      color: '#d97b1f',
+      description: L(
+        'نادٍ ثقافي يشجع على القراءة الحرة، مناقشة الكتب، وتنظيم مسابقات في الكتابة الإبداعية والإنشاء.',
+        'Un club culturel qui encourage la lecture libre, les débats littéraires et les concours d’écriture créative.',
+      ),
+      objectives: [
+        L('تنمية مهارات القراءة والتعبير الكتابي.', 'Développer les compétences de lecture et d’expression écrite.'),
+        L('تنظيم لقاءات أدبية ومسابقات إبداعية.', 'Organiser des rencontres littéraires et des concours créatifs.'),
+        L('تنشيط مكتبة المؤسسة.', 'Animer la bibliothèque de l’établissement.'),
+      ],
+      levels: ['1AC', '2AC', '3AC', 'TC'],
+      coordinatorId: null,
+      coordinatorName: L('فاطمة الزهراء بنعيسى', 'Fatima Zahra Benaisa'),
+      members: [
+        { id: 'm8', name: L('ليلى بوزيان', 'Leila Bouziane'), level: '2AC', role: 'president' },
+        { id: 'm9', name: L('عثمان القادري', 'Othmane Kadiri'), level: 'TC', role: 'member' },
+      ],
+      meetingDay: 'thursday',
+      meetingTime: '13:30',
+      room: L('المكتبة', 'Bibliothèque'),
+      status: 'active',
+      createdAt: dayOffset(-380),
+    },
+    {
+      id: 'club-art',
+      name: L('نادي الفنون والمسرح', 'Club des Arts et du Théâtre'),
+      category: 'artistic',
+      emoji: '🎨',
+      image: '',
+      color: '#7c4fd4',
+      description: L(
+        'فضاء للتعبير الفني: المسرح، التشكيل، الموسيقى، والأنشطة التربوية المرتبطة بالمناسبات الوطنية.',
+        'Un espace d’expression artistique : théâtre, arts plastiques, musique et activités liées aux fêtes nationales.',
+      ),
+      objectives: [
+        L('تنمية الحس الجمالي والتعبير الفني.', 'Développer le sens esthétique et l’expression artistique.'),
+        L('إنتاج أعمال مسرحية وتشكيلية.', 'Produire des œuvres théâtrales et plastiques.'),
+        L('تنشيط المناسبات التربوية والوطنية.', 'Animer les événements pédagogiques et nationaux.'),
+      ],
+      levels: ['1AC', '2AC', '3AC', 'TC', '1BAC'],
+      coordinatorId: null,
+      coordinatorName: L('خالد المسعودي', 'Khalid Masoudi'),
+      members: [
+        { id: 'm10', name: L('ريم الحسني', 'Rim Hassani'), level: '1BAC', role: 'president' },
+        { id: 'm11', name: L('أيوب الناصري', 'Ayoub Nasiri'), level: '2AC', role: 'member' },
+      ],
+      meetingDay: 'monday',
+      meetingTime: '13:00',
+      room: L('قاعة المسرح', 'Salle de théâtre'),
+      status: 'active',
+      createdAt: dayOffset(-360),
+    },
+    {
+      id: 'club-sport',
+      name: L('النادي الرياضي المدرسي', 'Club Sportif Scolaire'),
+      category: 'sport',
+      emoji: '⚽',
+      image: '',
+      color: '#d94b6b',
+      description: L(
+        'نادٍ رياضي ينظم الدوريات المدرسية، السباقات، والأنشطة البدنية الهادفة إلى تنمية اللياقة والروح الرياضية.',
+        'Un club sportif qui organise des tournois, des courses et des activités physiques pour la condition physique et l’esprit sportif.',
+      ),
+      objectives: [
+        L('تحسين اللياقة البدنية للمتعلمين.', 'Améliorer la condition physique des élèves.'),
+        L('تنظيم دوريات ومسابقات مدرسية.', 'Organiser des tournois et compétitions scolaires.'),
+        L('ترسيخ قيم الروح الرياضية والانضباط.', 'Promouvoir le fair-play et la discipline.'),
+      ],
+      levels: ['2AC', '3AC', 'TC', '1BAC', '2BAC'],
+      coordinatorId: null,
+      coordinatorName: L('منير العمراني', 'Mounir Amrani'),
+      members: [
+        { id: 'm12', name: L('حمزة الصقلي', 'Hamza Sqalli'), level: '2BAC', role: 'president' },
+        { id: 'm13', name: L('ياسمين بوعناني', 'Yasmine Bounani'), level: '1BAC', role: 'member' },
+        { id: 'm14', name: L('إلياس زهير', 'Ilyas Zouhair'), level: '3AC', role: 'member' },
+      ],
+      meetingDay: 'saturday',
+      meetingTime: '10:00',
+      room: L('الساحة الرياضية', 'Terrain de sport'),
+      status: 'active',
+      createdAt: dayOffset(-340),
+    },
+    {
+      id: 'club-robotics',
+      name: L('نادي الروبوتيك والذكاء الاصطناعي', 'Club Robotique et Intelligence Artificielle'),
+      category: 'scientific',
+      emoji: '🤖',
+      image: '',
+      color: '#4a5bd8',
+      description: L(
+        'نادٍ تكنولوجي يشتغل على البرمجة، بناء الروبوتات، والمشاركة في المسابقات الوطنية للتكنولوجيا.',
+        'Un club technologique axé sur la programmation, la construction de robots et les concours nationaux de technologie.',
+      ),
+      objectives: [
+        L('تعلم أساسيات البرمجة والروبوتيك.', 'Apprendre les bases de la programmation et de la robotique.'),
+        L('إنجاز مشاريع تكنولوجية مشتركة.', 'Réaliser des projets technologiques collaboratifs.'),
+        L('المشاركة في المسابقات الوطنية.', 'Participer aux compétitions nationales.'),
+      ],
+      levels: ['TC', '1BAC', '2BAC'],
+      coordinatorId: null,
+      coordinatorName: L('عمر الغزواني', 'Omar Ghazouani'),
+      members: [
+        { id: 'm15', name: L('آدم البقالي', 'Adam Bakkali'), level: '1BAC', role: 'president' },
+        { id: 'm16', name: L('سلمى الحمدي', 'Salma Hamdi'), level: 'TC', role: 'member' },
+      ],
+      meetingDay: 'friday',
+      meetingTime: '14:00',
+      room: L('قاعة الإعلاميات', 'Salle d’informatique'),
+      status: 'archived',
+      createdAt: dayOffset(-300),
+    },
+  ];
 
-  const events = EVENT_SEED.map((item) => ({
-    id: randomUUID(),
-    title: item.title,
-    type: item.type,
-    place: item.place,
-    time: item.time,
-    date: toISODate(shiftDate(item.daysFromNow)),
-  }));
+  const activities = [
+    {
+      id: 'act-1',
+      title: L('حفل افتتاح الأندية التربوية', 'Cérémonie d’ouverture des clubs éducatifs'),
+      description: L(
+        'حفل افتتاحي لتقديم الأندية التربوية وأهدافها للمتعلمين وأولياء الأمور، مع فقرات فنية وعروض قصيرة.',
+        'Cérémonie de lancement pour présenter les clubs et leurs objectifs aux élèves et aux parents, avec des animations artistiques.',
+      ),
+      objectives: L(
+        'التعريف بالأندية التربوية وتشجيع المتعلمين على الانخراط فيها.',
+        'Faire connaître les clubs éducatifs et encourager les élèves à s’y inscrire.',
+      ),
+      category: 'cultural',
+      clubId: 'club-art',
+      coordinatorName: L('خالد المسعودي', 'Khalid Masoudi'),
+      audience: L('جميع مستويات المؤسسة', 'Tous les niveaux'),
+      date: dayOffset(-60),
+      time: '10:00',
+      location: L('قاعة الأنشطة', 'Salle d’activités'),
+      resources: L('مكبر صوت، ديكور، مطبوعات تعريفية', 'Sono, décoration, supports imprimés'),
+      status: 'completed',
+      year,
+      createdAt: dayOffset(-80),
+    },
+    {
+      id: 'act-2',
+      title: L('ورشة تجارب علمية: الكيمياء في حياتنا', 'Atelier scientifique : la chimie au quotidien'),
+      description: L(
+        'ورشة تطبيقية حول التفاعلات الكيميائية البسيطة مع إنجاز تجارب أمام المتعلمين.',
+        'Atelier pratique sur les réactions chimiques simples avec démonstrations devant les élèves.',
+      ),
+      objectives: L('ربط المفاهيم العلمية بالحياة اليومية.', 'Relier les concepts scientifiques à la vie quotidienne.'),
+      category: 'scientific',
+      clubId: 'club-sciences',
+      coordinatorName: L('سعاد بناني', 'Souad Bennani'),
+      audience: L('تلاميذ الجذع المشترك العلمي', 'Élèves du tronc commun scientifique'),
+      date: dayOffset(-45),
+      time: '13:00',
+      location: L('مختبر العلوم', 'Laboratoire de sciences'),
+      resources: L('مواد كيميائية بسيطة، أنابيب اختبار، واقيات', 'Produits simples, tubes à essai, protections'),
+      status: 'completed',
+      year,
+      createdAt: dayOffset(-70),
+    },
+    {
+      id: 'act-3',
+      title: L('حملة التشجير والتنظيف', 'Campagne de reboisement et de nettoyage'),
+      description: L(
+        'حملة بيئية بمشاركة المتعلمين لغراسة أشجار داخل المؤسسة وتنظيف الفضاءات الخضراء.',
+        'Campagne écologique : plantation d’arbres et nettoyage des espaces verts avec les élèves.',
+      ),
+      objectives: L('ترسيخ السلوك البيئي المسؤول.', 'Ancrer un comportement écologique responsable.'),
+      category: 'environment',
+      clubId: 'club-env',
+      coordinatorName: L('عبد الرحيم الشرقاوي', 'Abderrahim Cherkaoui'),
+      audience: L('تلاميذ الأولى والثانية باكالوريا', 'Élèves de 1re et 2e année baccalauréat'),
+      date: dayOffset(-30),
+      time: '09:00',
+      location: L('ساحة المؤسسة', 'Cour de l’établissement'),
+      resources: L('شتلات، أدوات بستنة، قفازات، أكياس', 'Plants, outils de jardinage, gants, sacs'),
+      status: 'completed',
+      year,
+      createdAt: dayOffset(-55),
+    },
+    {
+      id: 'act-4',
+      title: L('مسابقة القراءة السريعة', 'Concours de lecture rapide'),
+      description: L(
+        'مسابقة بين الأقسام حول القراءة السريعة والفهم، مع جوائز رمزية للفائزين.',
+        'Concours inter-classes de lecture rapide et de compréhension, avec des prix symboliques.',
+      ),
+      objectives: L('تحفيز المتعلمين على القراءة.', 'Motiver les élèves à la lecture.'),
+      category: 'cultural',
+      clubId: 'club-reading',
+      coordinatorName: L('فاطمة الزهراء بنعيسى', 'Fatima Zahra Benaisa'),
+      audience: L('تلاميذ السلك الإعدادي', 'Élèves du collégial'),
+      date: dayOffset(-21),
+      time: '14:00',
+      location: L('المكتبة', 'Bibliothèque'),
+      resources: L('كتب، شهادات، جوائز', 'Livres, attestations, prix'),
+      status: 'completed',
+      year,
+      createdAt: dayOffset(-50),
+    },
+    {
+      id: 'act-5',
+      title: L('دوري كرة القدم بين الأقسام', 'Tournoi de football inter-classes'),
+      description: L(
+        'دوري رياضي بين الأقسام على مدى أسبوع، بإشراف أساتذة التربية البدنية.',
+        'Tournoi sportif inter-classes d’une semaine, encadré par les professeurs d’EPS.',
+      ),
+      objectives: L('تنمية الروح الرياضية والعمل الجماعي.', 'Développer l’esprit sportif et le travail d’équipe.'),
+      category: 'sport',
+      clubId: 'club-sport',
+      coordinatorName: L('منير العمراني', 'Mounir Amrani'),
+      audience: L('جميع المستويات', 'Tous les niveaux'),
+      date: dayOffset(-5),
+      time: '15:00',
+      location: L('الساحة الرياضية', 'Terrain de sport'),
+      resources: L('كرات، صافرة، كؤوس، إسعافات أولية', 'Ballons, sifflet, trophées, trousse de secours'),
+      status: 'completed',
+      year,
+      createdAt: dayOffset(-40),
+    },
+    {
+      id: 'act-6',
+      title: L('ورشة المسرح: تقنيات الأداء', 'Atelier théâtre : techniques de jeu'),
+      description: L(
+        'ورشة تدريبية حول تقنيات الأداء المسرحي والارتجال، مفتوحة لأعضاء النادي.',
+        'Atelier de formation aux techniques de jeu théâtral et d’improvisation, ouvert aux membres du club.',
+      ),
+      objectives: L('تطوير مهارات التعبير والثقة بالنفس.', 'Développer l’expression et la confiance en soi.'),
+      category: 'artistic',
+      clubId: 'club-art',
+      coordinatorName: L('خالد المسعودي', 'Khalid Masoudi'),
+      audience: L('أعضاء نادي الفنون', 'Membres du club des arts'),
+      date: dayOffset(-1),
+      time: '13:00',
+      location: L('قاعة المسرح', 'Salle de théâtre'),
+      resources: L('أزياء، نصوص مسرحية', 'Costumes, textes théâtraux'),
+      status: 'in_progress',
+      year,
+      createdAt: dayOffset(-20),
+    },
+    {
+      id: 'act-7',
+      title: L('ندوة حول الذكاء الاصطناعي والتوجيه', 'Conférence : IA et orientation'),
+      description: L(
+        'ندوة توجيهية حول مهن الذكاء الاصطناعي والرقمي، بمشاركة أساتذة مختصين.',
+        'Conférence d’orientation sur les métiers de l’IA et du numérique, animée par des enseignants spécialistes.',
+      ),
+      objectives: L('مساعدة المتعلمين على التوجيه الدراسي والمهني.', 'Aider les élèves dans leur orientation scolaire et professionnelle.'),
+      category: 'scientific',
+      clubId: 'club-robotics',
+      coordinatorName: L('عمر الغزواني', 'Omar Ghazouani'),
+      audience: L('تلاميذ الباكالوريا', 'Élèves de baccalauréat'),
+      date: dayOffset(3),
+      time: '10:30',
+      location: L('قاعة المحاضرات', 'Amphithéâtre'),
+      resources: L('مسلاط، شاشة، مكبر صوت', 'Projecteur, écran, sonorisation'),
+      status: 'planned',
+      year,
+      createdAt: dayOffset(-10),
+    },
+    {
+      id: 'act-8',
+      title: L('خرجة تربوية إلى متحف العلوم', 'Sortie pédagogique au musée des sciences'),
+      description: L(
+        'خرجة تربوية لاكتشاف المعروضات العلمية والتفاعل مع ورشات المتحف.',
+        'Sortie pédagogique pour découvrir les collections scientifiques et participer aux ateliers du musée.',
+      ),
+      objectives: L('ربط التعلمات بالمحيط الثقافي والعلمي.', 'Relier les apprentissages au contexte culturel et scientifique.'),
+      category: 'scientific',
+      clubId: 'club-sciences',
+      coordinatorName: L('سعاد بناني', 'Souad Bennani'),
+      audience: L('أعضاء نادي العلوم', 'Membres du club des sciences'),
+      date: dayOffset(9),
+      time: '08:30',
+      location: L('متحف العلوم – الدار البيضاء', 'Musée des sciences – Casablanca'),
+      resources: L('حافلة، ترخيص، تأمين', 'Bus, autorisation, assurance'),
+      status: 'planned',
+      year,
+      createdAt: dayOffset(-8),
+    },
+    {
+      id: 'act-9',
+      title: L('معرض الكتاب المدرسي', 'Salon du livre scolaire'),
+      description: L(
+        'معرض لكتب ومجلات من إنجاز المتعلمين، مع فقرات قراءة شعرية.',
+        'Exposition de livres et revues réalisés par les élèves, avec lectures poétiques.',
+      ),
+      objectives: L('تثمين إنتاجات المتعلمين الكتابية.', 'Valoriser les productions écrites des élèves.'),
+      category: 'cultural',
+      clubId: 'club-reading',
+      coordinatorName: L('فاطمة الزهراء بنعيسى', 'Fatima Zahra Benaisa'),
+      audience: L('جميع المستويات', 'Tous les niveaux'),
+      date: dayOffset(16),
+      time: '11:00',
+      location: L('بهو المؤسسة', 'Hall de l’établissement'),
+      resources: L('طاولات، لوحات، مطبوعات', 'Tables, panneaux, impressions'),
+      status: 'planned',
+      year,
+      createdAt: dayOffset(-6),
+    },
+    {
+      id: 'act-10',
+      title: L('يوم الأرض: أنشطة تحسيسية', 'Journée de la Terre : ateliers de sensibilisation'),
+      description: L(
+        'أنشطة تحسيسية حول التغير المناخي وتدوير النفايات داخل المؤسسة.',
+        'Ateliers de sensibilisation au changement climatique et au recyclage.',
+      ),
+      objectives: L('تعزيز الوعي بقضايا المناخ.', 'Renforcer la conscience climatique.'),
+      category: 'environment',
+      clubId: 'club-env',
+      coordinatorName: L('عبد الرحيم الشرقاوي', 'Abderrahim Cherkaoui'),
+      audience: L('تلاميذ السلك الثانوي', 'Élèves du secondaire'),
+      date: dayOffset(25),
+      time: '09:00',
+      location: L('قاعة الأنشطة', 'Salle d’activités'),
+      resources: L('عرض رقمي، مواد تدوير', 'Diaporama, matériel de recyclage'),
+      status: 'planned',
+      year,
+      createdAt: dayOffset(-4),
+    },
+    {
+      id: 'act-11',
+      title: L('دوري كرة السلة للسلك الإعدادي', 'Tournoi de basket-ball collégial'),
+      description: L('دوري بين فرق الأقسام في كرة السلة.', 'Tournoi entre les équipes des classes de basket-ball.'),
+      objectives: L('تنويع الأنشطة الرياضية.', 'Diversifier les activités sportives.'),
+      category: 'sport',
+      clubId: 'club-sport',
+      coordinatorName: L('منير العمراني', 'Mounir Amrani'),
+      audience: L('تلاميذ السلك الإعدادي', 'Élèves du collégial'),
+      date: dayOffset(38),
+      time: '15:00',
+      location: L('الساحة الرياضية', 'Terrain de sport'),
+      resources: L('كرات سلة، حكام، ميداليات', 'Ballons, arbitres, médailles'),
+      status: 'planned',
+      year,
+      createdAt: dayOffset(-3),
+    },
+    {
+      id: 'act-12',
+      title: L('ورشة الروبوتيك للمبتدئين', 'Atelier robotique débutant'),
+      description: L('ورشة حول تجميع وبرمجة روبوت بسيط باستخدام أردوينو.', 'Atelier d’assemblage et de programmation d’un robot simple avec Arduino.'),
+      objectives: L('تعلم أساسيات البرمجة.', 'Apprendre les bases de la programmation.'),
+      category: 'scientific',
+      clubId: 'club-robotics',
+      coordinatorName: L('عمر الغزواني', 'Omar Ghazouani'),
+      audience: L('أعضاء نادي الروبوتيك', 'Membres du club robotique'),
+      date: dayOffset(52),
+      time: '14:00',
+      location: L('قاعة الإعلاميات', 'Salle d’informatique'),
+      resources: L('أردوينو، حاسوب، مستشعرات', 'Arduino, ordinateurs, capteurs'),
+      status: 'planned',
+      year,
+      createdAt: dayOffset(-2),
+    },
+    {
+      id: 'act-13',
+      title: L('مسرحية نهاية السنة الدراسية', 'Pièce de théâtre de fin d’année'),
+      description: L('عرض مسرحي من إنجاز أعضاء نادي الفنون لفائدة المتعلمين والأسر.', 'Spectacle théâtral présenté par les membres du club des arts.'),
+      objectives: L('تثمين إنتاجات النادي الفنية.', 'Valoriser les productions artistiques du club.'),
+      category: 'artistic',
+      clubId: 'club-art',
+      coordinatorName: L('خالد المسعودي', 'Khalid Masoudi'),
+      audience: L('المتعلمون والأسر', 'Élèves et familles'),
+      date: dayOffset(70),
+      time: '17:00',
+      location: L('قاعة المحاضرات', 'Amphithéâtre'),
+      resources: L('ديكور، أزياء، إضاءة', 'Décor, costumes, éclairage'),
+      status: 'planned',
+      year,
+      createdAt: dayOffset(-2),
+    },
+    {
+      id: 'act-14',
+      title: L('ورشة الكتابة الإبداعية', 'Atelier d’écriture créative'),
+      description: L('ورشة حول تقنيات الكتابة الإبداعية والقصة القصيرة.', 'Atelier sur les techniques d’écriture créative et de la nouvelle.'),
+      objectives: L('تنمية مهارات التعبير الكتابي.', 'Développer les compétences rédactionnelles.'),
+      category: 'cultural',
+      clubId: 'club-reading',
+      coordinatorName: L('فاطمة الزهراء بنعيسى', 'Fatima Zahra Benaisa'),
+      audience: L('تلاميذ الجذع المشترك', 'Élèves du tronc commun'),
+      date: dayOffset(14),
+      time: '13:30',
+      location: L('المكتبة', 'Bibliothèque'),
+      resources: L('دفاتر، أقلام، نصوص نموذجية', 'Cahiers, stylos, textes modèles'),
+      status: 'postponed',
+      year,
+      createdAt: dayOffset(-9),
+    },
+    {
+      id: 'act-15',
+      title: L('مباراة ودية مع ثانوية مجاورة', 'Match amical avec un lycée voisin'),
+      description: L('مباراة ودية في كرة القدم مع مؤسسة مجاورة.', 'Match amical de football avec un établissement voisin.'),
+      objectives: L('تعزيز الانفتاح والتواصل بين المؤسسات.', 'Favoriser l’ouverture entre établissements.'),
+      category: 'sport',
+      clubId: 'club-sport',
+      coordinatorName: L('منير العمراني', 'Mounir Amrani'),
+      audience: L('فريق النادي الرياضي', 'Équipe du club sportif'),
+      date: dayOffset(20),
+      time: '10:00',
+      location: L('ملعب خارجي', 'Terrain extérieur'),
+      resources: L('حافلة، أقمصة', 'Bus, maillots'),
+      status: 'cancelled',
+      year,
+      createdAt: dayOffset(-12),
+    },
+  ];
 
-  const clubs = CLUB_SEED.map((club) => ({ id: randomUUID(), ...club }));
-  const clubByName = new Map(clubs.map((club) => [club.name, club]));
-
-  const activities = ACTIVITY_SEED.map((item) => ({
-    id: randomUUID(),
-    clubId: clubByName.get(item.club)?.id ?? clubs[0].id,
-    title: item.title,
-    category: item.category,
-    description: item.description,
-    date: toISODate(shiftDate(item.daysFromNow)),
-    time: item.time,
-    place: item.place,
-    audience: item.audience,
-    registered: item.registered,
-  }));
-
-  const grades = GRADE_SEED.map((item) => ({
-    id: randomUUID(),
-    subjectId: byName.get(item.subject)?.id ?? subjects[0].id,
-    title: item.title,
-    score: item.score,
-    max: item.max,
-    date: toISODate(shiftDate(-item.daysAgo)),
-  }));
-
-  const attendance = [];
-  for (let offset = 29; offset >= 0; offset -= 1) {
-    const day = shiftDate(-offset);
-    const weekday = day.getDay();
-    if (weekday === 5 || weekday === 6) continue;
-    let status = 'present';
-    if (offset === 3) status = 'absent';
-    else if (offset === 8) status = 'late';
-    else if (offset === 15) status = 'excused';
-    else if (offset === 22) status = 'absent';
-    attendance.push({
-      id: randomUUID(),
-      date: toISODate(day),
-      status,
-      note:
-        status === 'excused'
-          ? 'موعد في المستشفى'
-          : status === 'late'
-            ? 'تأخر بسبب المواصلات'
-            : '',
-    });
-  }
+  const reports = [
+    {
+      id: 'report-1',
+      activityId: 'act-1',
+      status: 'submitted',
+      date: dayOffset(-60),
+      location: L('قاعة الأنشطة', 'Salle d’activités'),
+      objectives: L(
+        'التعريف بالأندية التربوية الست وتشجيع المتعلمين على الانخراط فيها.',
+        'Présenter les six clubs éducatifs et encourager l’inscription des élèves.',
+      ),
+      steps: L(
+        '1. استقبال المتعلمين وتوزيع المطبوعات التعريفية.\n2. كلمة مدير المؤسسة.\n3. تقديم كل نادٍ من طرف منسقه.\n4. فقرات فنية وعروض قصيرة.\n5. فتح باب التسجيل.',
+        '1. Accueil des élèves et distribution des supports.\n2. Mot du directeur.\n3. Présentation de chaque club par son coordinateur.\n4. Animations artistiques.\n5. Ouverture des inscriptions.',
+      ),
+      participants: 210,
+      carriedOut: L(
+        'تقديم الأندية الست، عرض مسرحي قصير، ورشة تشكيلية، وتسجيل 74 متعلماً في الأندية.',
+        'Présentation des six clubs, courte pièce de théâtre, atelier plastique et inscription de 74 élèves.',
+      ),
+      results: L(
+        'انخراط 74 متعلماً في الأندية التربوية، وتشكيل فرق عمل لكل نادٍ.',
+        '74 élèves inscrits et constitution des équipes de travail de chaque club.',
+      ),
+      difficulties: L('ضيق الوقت المخصص لتقديم جميع الأندية.', 'Temps insuffisant pour présenter tous les clubs.'),
+      recommendations: L(
+        'تخصيص حصتين لتقديم الأندية في السنة القادمة وتنظيم يوم مفتوح للأسر.',
+        'Prévoir deux séances de présentation l’an prochain et une journée portes ouvertes pour les familles.',
+      ),
+      photos: [],
+      documents: [],
+      submittedAt: dayOffset(-57),
+      createdAt: dayOffset(-59),
+      updatedAt: dayOffset(-57),
+    },
+    {
+      id: 'report-2',
+      activityId: 'act-2',
+      status: 'submitted',
+      date: dayOffset(-45),
+      location: L('مختبر العلوم', 'Laboratoire de sciences'),
+      objectives: L('ربط المفاهيم الكيميائية بالحياة اليومية.', 'Relier les concepts chimiques à la vie quotidienne.'),
+      steps: L(
+        '1. عرض تمهيدي حول التفاعلات الكيميائية.\n2. إنجاز ثلاث تجارب أمام المتعلمين.\n3. ورشات تطبيقية في مجموعات.\n4. تقويم ختامي.',
+        '1. Introduction aux réactions chimiques.\n2. Réalisation de trois expériences.\n3. Ateliers pratiques en groupes.\n4. Évaluation finale.',
+      ),
+      participants: 42,
+      carriedOut: L(
+        'ثلاث تجارب: تفاعل الخل والصودا، الكشف عن النشا، وتجربة الأس الهيدروجيني.',
+        'Trois expériences : vinaigre et bicarbonate, détection de l’amidon, mesure du pH.',
+      ),
+      results: L(
+        'تفاعل إيجابي من المتعلمين وتقديم 6 مشاريع صغيرة من إنجازهم.',
+        'Participation active et présentation de 6 mini-projets par les élèves.',
+      ),
+      difficulties: L('نقص بعض المواد والعتاد المختبري.', 'Manque de certains produits et du matériel de laboratoire.'),
+      recommendations: L('تجهيز مخزون سنوي من المواد وتكوين أعضاء النادي على السلامة.', 'Prévoir un stock annuel et former les membres à la sécurité.'),
+      photos: [],
+      documents: [],
+      submittedAt: dayOffset(-42),
+      createdAt: dayOffset(-44),
+      updatedAt: dayOffset(-42),
+    },
+    {
+      id: 'report-3',
+      activityId: 'act-3',
+      status: 'submitted',
+      date: dayOffset(-30),
+      location: L('ساحة المؤسسة', 'Cour de l’établissement'),
+      objectives: L('ترسيخ السلوك البيئي المسؤول لدى المتعلمين.', 'Ancrer un comportement écologique responsable.'),
+      steps: L(
+        '1. تحسيس أولي داخل الأقسام.\n2. توزيع الفرق والأدوات.\n3. غراسة 20 شجرة وتنظيف الفضاءات.\n4. تقويم وتوثيق.',
+        '1. Sensibilisation en classe.\n2. Répartition des équipes et du matériel.\n3. Plantation de 20 arbres et nettoyage.\n4. Évaluation et documentation.',
+      ),
+      participants: 68,
+      carriedOut: L('غراسة 20 شجرة وتنظيف الساحة والفضاءات الخضراء.', 'Plantation de 20 arbres et nettoyage des espaces verts.'),
+      results: L('تحسين فضاء المؤسسة وانخراط 68 متعلماً في الحملة.', 'Amélioration des espaces et participation de 68 élèves.'),
+      difficulties: L('نقص مياه السقي في بعض الأيام.', 'Manque d’eau d’arrosage certains jours.'),
+      recommendations: L('إحداث فريق دائم للسقي وتوقيع اتفاقية مع المجلس الجماعي.', 'Créer une équipe d’arrosage permanente et signer une convention avec la commune.'),
+      photos: [],
+      documents: [],
+      submittedAt: dayOffset(-27),
+      createdAt: dayOffset(-29),
+      updatedAt: dayOffset(-27),
+    },
+    {
+      id: 'report-4',
+      activityId: 'act-5',
+      status: 'draft',
+      date: dayOffset(-5),
+      location: L('الساحة الرياضية', 'Terrain de sport'),
+      objectives: L('تنمية الروح الرياضية والعمل الجماعي.', 'Développer l’esprit sportif et le travail d’équipe.'),
+      steps: L('', ''),
+      participants: 96,
+      carriedOut: L('', ''),
+      results: L('', ''),
+      difficulties: L('', ''),
+      recommendations: L('', ''),
+      photos: [],
+      documents: [],
+      submittedAt: null,
+      createdAt: dayOffset(-4),
+      updatedAt: dayOffset(-4),
+    },
+  ];
 
   return {
-    student: {
-      name: 'عبدالرحمن ناصر القحطاني',
-      grade: 'الصف الثالث المتوسط',
-      section: 'شعبة أ',
-      school: 'مدرسة الأندلس المتوسطة',
-      studentNumber: '1445-٣٧٢٩',
-      advisor: 'أ. هند الغامدي',
+    settings: {
+      school: L('ثانوية ابن بطوطة التأهيلية', 'Lycée Ibn Battouta – Qualifiant'),
+      academy: L('الأكاديمية الجهوية للتربية والتكوين – الدار البيضاء سطات', 'AREF Casablanca-Settat'),
+      year,
+      director: L('مدير المؤسسة', 'Directeur de l’établissement'),
     },
-    subjects,
-    schedule,
-    homework,
-    announcements,
-    events,
-    grades,
-    attendance,
+    users: [admin, coordinator],
     clubs,
     activities,
-    meta: { createdAt: new Date().toISOString(), version: 1 },
+    reports,
   };
+}
+
+export function newId(prefix = '') {
+  return `${prefix}${randomUUID()}`;
 }
